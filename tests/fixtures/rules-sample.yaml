@@ -1,0 +1,30 @@
+# Sample Clash / mihomo configuration used by the Windows port tests.
+mixed-port: 7897
+mode: rule
+
+proxies:
+  - name: "US node 01"
+    type: ss
+  - name: "JP node 01"
+    type: ss
+
+proxy-groups:
+  - name: AI-ONLY
+    type: select
+    proxies:
+      - "US node 01"
+
+rules:
+  - DOMAIN,exact.example.com,AI-ONLY
+  - DOMAIN-SUFFIX,example.org,DIRECT
+  - DOMAIN-KEYWORD,cloudcode-pa,AI-ONLY
+  - DOMAIN-REGEX,^regex[0-9]+\.example\.net$,AI-ONLY
+  - DOMAIN-WILDCARD,*.wild.example.com,AI-ONLY
+  - GEOIP,CN,DIRECT
+  - MATCH,DIRECT
+
+rule-providers:
+  sample:
+    type: http
+    behavior: domain
+    url: "https://example.org/rules.yaml"

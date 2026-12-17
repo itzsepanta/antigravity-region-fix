@@ -1,0 +1,49 @@
+name: Windows CI
+
+on:
+  push:
+    branches:
+      - main
+      - windows-port
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.label }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: PowerShell 7
+            shell: pwsh
+          - label: Windows PowerShell 5.1
+            shell: powershell
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show PowerShell version
+        shell: ${{ matrix.shell }}
+        run: $PSVersionTable | Format-List | Out-String | Write-Host
+
+      # The suite parses every script, runs the unit tests, starts a local
+      # loopback HTTP server for the integration tests, and invokes each tool
+      # in a child process of the same PowerShell edition.
+      - name: Run test suite
+        shell: ${{ matrix.shell }}
+        run: ./tests/run-tests.ps1
+
+      - name: Run environment check
+        shell: ${{ matrix.shell }}
+        run: ./Setup.ps1 -SkipNetwork
