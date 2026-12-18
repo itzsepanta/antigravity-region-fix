@@ -26,22 +26,22 @@
     }
 
     $text = $text.TrimEnd('/')
-    if ($text.Contains('/')) {
-        throw "Proxy endpoint must not contain a path: '$Value'. Use host:port, not a URL with a path."
-    }
     if ($text.Contains('@')) {
         throw 'Proxy credentials in the endpoint are not supported. Configure proxy authentication in the proxy client instead.'
+    }
+    if ($text.Contains('/')) {
+        throw 'Proxy endpoint must not contain a path. Use host:port, not a URL with a path.'
     }
 
     $endpointMatch = [regex]::Match($text, '^(?<host>\[[^\]]+\]|[^:]+):(?<port>[0-9]{1,5})$')
     if (-not $endpointMatch.Success) {
-        throw "Invalid proxy endpoint: '$Value'. Expected host:port or http://host:port (for example 127.0.0.1:7897)."
+        throw 'Invalid proxy endpoint. Expected host:port or http://host:port (for example 127.0.0.1:7897).'
     }
 
     $hostValue = $endpointMatch.Groups['host'].Value
     $portValue = [int]$endpointMatch.Groups['port'].Value
     if ($portValue -lt 1 -or $portValue -gt 65535) {
-        throw "Invalid proxy port in '$Value'. The port must be between 1 and 65535."
+        throw 'Invalid proxy port. The port must be between 1 and 65535.'
     }
 
     $authority = $hostValue + ':' + $portValue
@@ -84,13 +84,18 @@ function ConvertFrom-HostPort {
     $match = [regex]::Match($text, '^\[(?<host>[^\]]+)\](?::(?<port>[0-9]{1,5}))?$')
     if ($match.Success) {
         $port = $null
-        if ($match.Groups['port'].Success) { $port = [int]$match.Groups['port'].Value }
+        if ($match.Groups['port'].Success) {
+            $port = [int]$match.Groups['port'].Value
+            if ($port -lt 1 -or $port -gt 65535) { return $null }
+        }
         return [pscustomobject]@{ Host = $match.Groups['host'].Value; Port = $port }
     }
 
-    $match = [regex]::Match($text, '^(?<host>[^:\[\]]+):(?<port>[0-9]{1,5})$')
+    $match = [regex]::Match($text, '^(?<host>[^:\[\]\s]+):(?<port>[0-9]{1,5})$')
     if ($match.Success) {
-        return [pscustomobject]@{ Host = $match.Groups['host'].Value; Port = [int]$match.Groups['port'].Value }
+        $port = [int]$match.Groups['port'].Value
+        if ($port -lt 1 -or $port -gt 65535) { return $null }
+        return [pscustomobject]@{ Host = $match.Groups['host'].Value; Port = $port }
     }
 
     if ($text -notmatch ':' -and $text -notmatch '\s') {
@@ -235,6 +240,59 @@ function Test-TcpEndpoint {
     }
 }
 
+function ConvertFrom-WinInetProxyString {
+    <#
+    .SYNOPSIS
+        Selects the HTTP or HTTPS proxy from a WinINET ProxyServer value.
+    .DESCRIPTION
+        WinINET stores a per-protocol proxy list such as
+        "http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891".
+        HTTPS is preferred over HTTP; values without scheme assignments are
+        returned as plain host:port. Whitespace around entries is ignored.
+        Returns an empty string when only unsupported schemes are present.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()]
+        [string]$Value = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) { return '' }
+
+    $httpsProxy = ''
+    $httpProxy = ''
+    $plainValue = ''
+    $hasAssignment = $false
+
+    foreach ($part in ($Value -split ';')) {
+        $entry = $part.Trim()
+        if ($entry.Length -eq 0) { continue }
+
+        $match = [regex]::Match($entry, '^(?<scheme>[A-Za-z][A-Za-z0-9+.-]*)=(?<target>.+)$')
+        if ($match.Success) {
+            $hasAssignment = $true
+            $scheme = $match.Groups['scheme'].Value.ToLowerInvariant()
+            $target = $match.Groups['target'].Value.Trim()
+            if ($scheme -eq 'https' -and $httpsProxy.Length -eq 0) {
+                $httpsProxy = $target
+            } elseif ($scheme -eq 'http' -and $httpProxy.Length -eq 0) {
+                $httpProxy = $target
+            }
+        } elseif (-not $hasAssignment -and $plainValue.Length -eq 0) {
+            $plainValue = $entry
+        }
+    }
+
+    if ($hasAssignment) {
+        if ($httpsProxy.Length -gt 0) { return $httpsProxy }
+        if ($httpProxy.Length -gt 0) { return $httpProxy }
+        return ''
+    }
+
+    if ($plainValue.Length -gt 0 -and $plainValue -notmatch '=') { return $plainValue }
+    return ''
+}
+
 function Get-SystemProxyInfo {
     <#
     .SYNOPSIS
@@ -268,17 +326,70 @@ function Get-SystemProxyInfo {
 
         $raw = $result.RawServer
         if (-not [string]::IsNullOrWhiteSpace($raw)) {
-            if ($raw -match '(?i)(?:^|;)\s*https=([^;]+)') {
-                $result.EffectiveProxy = $Matches[1].Trim()
-            } elseif ($raw -match '(?i)(?:^|;)\s*http=([^;]+)') {
-                $result.EffectiveProxy = $Matches[1].Trim()
-            } elseif ($raw -notmatch '=') {
-                $result.EffectiveProxy = $raw.Trim()
-            }
+            $result.EffectiveProxy = ConvertFrom-WinInetProxyString -Value $raw
         }
     } catch {
         $result.Error = $_.Exception.Message
     }
 
     return $result
+}
+
+function Protect-ProxyValue {
+    <#
+    .SYNOPSIS
+        Removes credential material from a proxy value before it is displayed.
+    .DESCRIPTION
+        Environment variables and configuration values can contain userinfo or
+        query tokens. This helper returns a display-safe form: userinfo is
+        replaced by ***, and query or fragment text is masked. Plain host:port
+        values and URLs without sensitive parts are returned unchanged.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()]
+        [string]$Value = ''
+    )
+
+    $text = ([string]$Value).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) { return '' }
+
+    $candidate = $text
+    if ($candidate -notmatch '^[A-Za-z][A-Za-z0-9+.-]*://') {
+        $candidate = 'http://' + $candidate
+    }
+
+    try {
+        $uri = [uri]$candidate
+    } catch {
+        return '***'
+    }
+    if ([string]::IsNullOrWhiteSpace($uri.Host)) { return '***' }
+
+    $hasSensitivePart = ($uri.UserInfo.Length -gt 0) -or
+        ($uri.Query.Length -gt 0) -or
+        ($uri.Fragment.Length -gt 0) -or
+        ($uri.AbsolutePath.Length -gt 1 -and $uri.AbsolutePath -ne '/')
+    if (-not $hasSensitivePart) { return $text }
+
+    $hostPart = $uri.Host
+    if ($hostPart.StartsWith('[') -and $hostPart.EndsWith(']')) {
+        $hostPart = $hostPart.Substring(1, $hostPart.Length - 2)
+    }
+    $parsedAddress = $null
+    if ([System.Net.IPAddress]::TryParse($hostPart, [ref]$parsedAddress)) {
+        $hostPart = $parsedAddress.ToString()
+    }
+    if ($hostPart.Contains(':')) { $hostPart = '[' + $hostPart + ']' }
+    $authority = $hostPart
+    if (-not $uri.IsDefaultPort) { $authority = $authority + ':' + $uri.Port }
+
+    $display = $uri.Scheme + '://' + $authority
+    if ($uri.UserInfo.Length -gt 0) {
+        $display = $uri.Scheme + '://***@' + $authority
+    }
+    if ($uri.AbsolutePath.Length -gt 1 -and $uri.AbsolutePath -ne '/') { $display += '/...' }
+    if ($uri.Query.Length -gt 0) { $display += '?***' }
+    if ($uri.Fragment.Length -gt 0) { $display += '#***' }
+    return $display
 }

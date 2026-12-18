@@ -67,7 +67,7 @@
         } elseif (-not [string]::IsNullOrWhiteSpace($ProxyUrl)) {
             $endpoint = ConvertTo-ProxyEndpoint -Value $ProxyUrl
             if ($endpoint.Scheme -ne 'http') {
-                throw "Only HTTP proxy URLs are supported (for example http://127.0.0.1:7897), got '$ProxyUrl'."
+                throw ("Only HTTP proxy URLs are supported (for example http://127.0.0.1:7897), got scheme '{0}'." -f $endpoint.Scheme)
             }
             $handler.UseProxy = $true
             $handler.Proxy = [System.Net.WebProxy]::new($endpoint.Url)

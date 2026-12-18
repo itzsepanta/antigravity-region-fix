@@ -1,4 +1,98 @@
-﻿function Test-DomainRule {
+﻿function ConvertTo-RuleDomain {
+    <#
+    .SYNOPSIS
+        Normalises a domain or URL to a bare lowercase hostname.
+    .DESCRIPTION
+        Accepts a hostname, host:port, or a full URL and returns the host
+        without a trailing dot. Returns an empty string for empty, malformed
+        or clearly invalid input. Pure string parsing; no DNS lookup.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()]
+        [string]$Value = ''
+    )
+
+    $text = ([string]$Value).Trim()
+    if ($text.Length -eq 0) { return '' }
+
+    if ($text -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
+        try {
+            $uri = [uri]$text
+        } catch {
+            return ''
+        }
+        if (-not $uri.IsAbsoluteUri -or [string]::IsNullOrWhiteSpace($uri.Host)) { return '' }
+        $text = [string]$uri.Host
+    } else {
+        $text = ($text -split '[/?#]', 2)[0]
+        $portMatch = [regex]::Match($text, '^(?<host>\[[^\]]+\]|[^:]+):[0-9]{1,5}$')
+        if ($portMatch.Success) { $text = $portMatch.Groups['host'].Value }
+    }
+
+    $text = $text.Trim().Trim('.').ToLowerInvariant()
+    if ($text.Length -eq 0) { return '' }
+    if ($text -match '[\s\x00-\x1F@/:]') { return '' }
+    return $text
+}
+
+function Split-RuleFields {
+    <#
+    .SYNOPSIS
+        Splits one YAML-lite rule line into comma-separated fields.
+    .DESCRIPTION
+        Double-quoted fields may contain commas, and a '#' preceded by
+        whitespace outside quotes starts a trailing comment. Returns $null
+        when quotes are unbalanced so callers can skip the malformed line.
+    #>
+    param(
+        [AllowEmptyString()]
+        [string]$Text = ''
+    )
+
+    $fields = New-Object System.Collections.ArrayList
+    $current = [System.Text.StringBuilder]::new()
+    $inQuotes = $false
+    $escaped = $false
+    $chars = ([string]$Text).ToCharArray()
+
+    for ($i = 0; $i -lt $chars.Length; $i++) {
+        $character = $chars[$i]
+        if ($inQuotes) {
+            if ($escaped) {
+                [void]$current.Append($character)
+                $escaped = $false
+            } elseif ($character -eq '\') {
+                $escaped = $true
+            } elseif ($character -eq '"') {
+                $inQuotes = $false
+            } else {
+                [void]$current.Append($character)
+            }
+            continue
+        }
+
+        if ($character -eq '"') {
+            $inQuotes = $true
+            continue
+        }
+        if ($character -eq '#' -and ($i -eq 0 -or [char]::IsWhiteSpace($chars[$i - 1]))) {
+            break
+        }
+        if ($character -eq ',') {
+            [void]$fields.Add($current.ToString().Trim())
+            [void]$current.Clear()
+            continue
+        }
+        [void]$current.Append($character)
+    }
+
+    if ($inQuotes) { return $null }
+    [void]$fields.Add($current.ToString().Trim())
+    return $fields.ToArray()
+}
+
+function Test-DomainRule {
     <#
     .SYNOPSIS
         Tests one Clash / mihomo rule against a domain.
@@ -33,10 +127,12 @@
 
     if ($payloadText.Length -eq 0) { return $false }
 
-    if ($typeName -eq 'DOMAIN') { return ($domainName -eq $payloadLower) }
+    if ($typeName -eq 'DOMAIN') { return ($domainName -eq $payloadLower.TrimEnd('.')) }
 
     if ($typeName -eq 'DOMAINSUFFIX' -or $typeName -eq 'HOSTSUFFIX') {
-        return ($domainName -eq $payloadLower -or $domainName.EndsWith('.' + $payloadLower))
+        $suffix = $payloadLower.TrimStart('.').TrimEnd('.')
+        if ($suffix.Length -eq 0) { return $false }
+        return ($domainName -eq $suffix -or $domainName.EndsWith('.' + $suffix))
     }
 
     if ($typeName -eq 'DOMAINKEYWORD' -or $typeName -eq 'HOSTKEYWORD') {
@@ -52,7 +148,7 @@
     }
 
     if ($typeName -eq 'DOMAINWILDCARD') {
-        $pattern = [regex]::Escape($payloadLower).Replace('\*', '.*')
+        $pattern = [regex]::Escape($payloadLower).Replace('\*', '.*').Replace('\?', '.')
         return [regex]::IsMatch($domainName, '^' + $pattern + '$',
             [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
     }
@@ -73,10 +169,11 @@ function ConvertFrom-RuleConfig {
               - MATCH,DIRECT
 
         When a top-level "rules:" key is present, only that section is read.
-        Otherwise every "- " line in the input is considered. Inline YAML
-        objects, anchors, aliases and quoted fields containing commas are not
-        supported. Unsupported rules are still returned so callers can report
-        which rule types could not be evaluated offline.
+        Otherwise every "- " line in the input is considered. Double-quoted
+        fields may contain commas, and trailing comments introduced by "#"
+        after whitespace are ignored. Inline YAML objects, anchors and aliases
+        are not supported. Unsupported rules are still returned so callers can
+        report which rule types could not be evaluated offline.
     #>
     [CmdletBinding()]
     param(
@@ -125,20 +222,23 @@ function ConvertFrom-RuleConfig {
         if ($body.StartsWith('#')) { continue }
         if ($body.StartsWith('{')) { continue }
 
-        $parts = @($body.Split(',') | ForEach-Object { $_.Trim() })
+        $splitFields = Split-RuleFields -Text $body
+        if ($null -eq $splitFields) { continue }
+        $parts = @($splitFields)
         if ($parts.Count -lt 2) { continue }
 
-        $ruleType = $parts[0]
+        $ruleType = [string]$parts[0]
         if ([string]::IsNullOrWhiteSpace($ruleType)) { continue }
 
         if ($parts.Count -eq 2) {
             if ($ruleType -ine 'MATCH') { continue }
             $payload = ''
-            $policy = $parts[1]
+            $policy = [string]$parts[1]
         } else {
-            $payload = $parts[1]
-            $policy = ($parts[2..($parts.Count - 1)] -join ',').Trim()
+            $payload = [string]$parts[1]
+            $policy = (@($parts[2..($parts.Count - 1)]) -join ',').Trim()
         }
+        if ([string]::IsNullOrWhiteSpace($policy)) { continue }
 
         [void]$rules.Add([pscustomobject]@{
                 Index   = $rules.Count + 1

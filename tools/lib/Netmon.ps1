@@ -14,6 +14,27 @@
     return [string]$process.ProcessName
 }
 
+function ConvertTo-NetmonHost {
+    <#
+    .SYNOPSIS
+        Normalises a host for log comparison (localhost and IPv4-mapped IPv6).
+    #>
+    param([AllowEmptyString()][string]$HostName = '')
+
+    $value = ([string]$HostName).Trim().TrimEnd('.').ToLowerInvariant()
+    if ($value.Length -eq 0) { return '' }
+    if ($value -eq 'localhost') { return '127.0.0.1' }
+
+    $ip = $null
+    if ([System.Net.IPAddress]::TryParse($value, [ref]$ip)) {
+        if ($ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6 -and $ip.IsIPv4MappedToIPv6) {
+            return $ip.MapToIPv4().ToString()
+        }
+        return $ip.ToString().ToLowerInvariant()
+    }
+    return $value
+}
+
 function Get-NetmonSummary {
     <#
     .SYNOPSIS
@@ -47,10 +68,7 @@ function Get-NetmonSummary {
     }
 
     $proxyEndpoint = ConvertTo-ProxyEndpoint -Value $Proxy
-    $proxyKey = $proxyEndpoint.Host.ToLowerInvariant() + ':' + $proxyEndpoint.Port
-    if ($proxyEndpoint.Host.ToLowerInvariant() -eq 'localhost') {
-        $proxyKey = '127.0.0.1:' + $proxyEndpoint.Port
-    }
+    $proxyKey = (ConvertTo-NetmonHost -HostName $proxyEndpoint.Host) + ':' + $proxyEndpoint.Port
 
     $filterRegex = $null
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
@@ -83,7 +101,7 @@ function Get-NetmonSummary {
         $remoteEndpoint = ConvertFrom-HostPort -Endpoint $remote
         if ($null -eq $remoteEndpoint -or $null -eq $remoteEndpoint.Port) { $skipped++; continue }
 
-        $remoteHost = $remoteEndpoint.Host.ToLowerInvariant()
+        $remoteHost = ConvertTo-NetmonHost -HostName $remoteEndpoint.Host
         $remoteKey = $remoteHost + ':' + $remoteEndpoint.Port
 
         if ($remoteKey -eq $proxyKey) {

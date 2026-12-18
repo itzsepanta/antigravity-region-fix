@@ -4,14 +4,17 @@
         Classifies a Google AI HTTP response for diagnostics.
     .DESCRIPTION
         Separates a region rejection from credential, authentication,
-        permission and quota errors. RegionVerdict is deliberately
-        conservative:
+        permission, quota and invalid-request errors. RegionVerdict is
+        deliberately conservative:
 
           accepted      - HTTP 200; this request was not rejected for location
-          rejected      - the location check rejected the request
-          not-evaluated - authentication or credentials failed before the
-                          location decision, so the region is still unknown
-          unknown       - anything else
+          rejected      - the response explicitly says the location is not
+                          supported
+          not-evaluated - credentials, authentication, permission, quota or
+                          request validation failed before the location
+                          decision, so the region is still unknown
+          unknown       - anything else, including FAILED_PRECONDITION without
+                          a location message (never guessed as a region verdict)
 
         Parsing only; no network access.
     #>
@@ -41,14 +44,16 @@
 
     $kind = 'other'
     $verdict = 'unknown'
+    $isLocationMessage = ($message -match '(?i)location is not supported')
+    $isCredentialMessage = ($message -match '(?i)api[_ ]?key[_ ]?(is )?(invalid|not valid|expired)')
 
     if ($StatusCode -eq 200) {
         $kind = 'ok'
         $verdict = 'accepted'
-    } elseif ($message -match '(?i)user location is not supported' -or $googleStatus -eq 'FAILED_PRECONDITION') {
+    } elseif ($isLocationMessage) {
         $kind = 'location'
         $verdict = 'rejected'
-    } elseif ($message -match '(?i)api_key_invalid' -or $googleStatus -eq 'INVALID_ARGUMENT') {
+    } elseif ($isCredentialMessage) {
         $kind = 'credentials'
         $verdict = 'not-evaluated'
     } elseif ($StatusCode -eq 401 -or $googleStatus -eq 'UNAUTHENTICATED') {
@@ -60,6 +65,12 @@
     } elseif ($StatusCode -eq 429 -or $googleStatus -eq 'RESOURCE_EXHAUSTED') {
         $kind = 'quota'
         $verdict = 'not-evaluated'
+    } elseif ($googleStatus -eq 'INVALID_ARGUMENT') {
+        $kind = 'request'
+        $verdict = 'not-evaluated'
+    } elseif ($googleStatus -eq 'FAILED_PRECONDITION') {
+        $kind = 'precondition'
+        $verdict = 'unknown'
     }
 
     return [pscustomobject]@{

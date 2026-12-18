@@ -16,16 +16,28 @@
     if ([string]::IsNullOrWhiteSpace($value)) { $value = $env:CLASH_API }
     if ([string]::IsNullOrWhiteSpace($value)) { $value = 'http://127.0.0.1:9090' }
 
-    $value = $value.Trim().TrimEnd('/')
+    $value = ([string]$value).Trim().TrimEnd('/')
     if ($value -notmatch '^[A-Za-z][A-Za-z0-9+.-]*://') { $value = 'http://' + $value }
 
     try {
         $parsed = [uri]$value
     } catch {
-        throw "Invalid proxy controller URL: '$value'. Expected http://127.0.0.1:9090."
+        throw 'Invalid proxy controller URL. Expected http://127.0.0.1:9090.'
+    }
+    if (-not $parsed.IsAbsoluteUri -or [string]::IsNullOrWhiteSpace($parsed.Host)) {
+        throw 'Invalid proxy controller URL. Expected http://127.0.0.1:9090.'
     }
     if ($parsed.Scheme -ne 'http' -and $parsed.Scheme -ne 'https') {
         throw "Unsupported proxy controller scheme '$($parsed.Scheme)'. Use http:// or https://."
+    }
+    if (-not [string]::IsNullOrEmpty($parsed.UserInfo)) {
+        throw 'Proxy controller URL must not contain credentials. Use CLASH_SECRET or -ClashSecret for the bearer secret.'
+    }
+    if (-not [string]::IsNullOrEmpty($parsed.Query) -or -not [string]::IsNullOrEmpty($parsed.Fragment)) {
+        throw 'Proxy controller URL must not contain a query string or fragment.'
+    }
+    if ($parsed.AbsolutePath.Length -gt 1 -and $parsed.AbsolutePath -ne '/') {
+        throw 'Proxy controller URL must not contain a path. Use http://127.0.0.1:9090.'
     }
 
     return $value
