@@ -167,7 +167,9 @@ function Invoke-ChildScript {
         [Parameter(Mandatory = $true)]
         [string]$ScriptPath,
         [string[]]$ScriptArguments = @(),
-        [hashtable]$Environment = @{}
+        [hashtable]$Environment = @{},
+        [switch]$PipeInput,
+        [string]$InputText = ''
     )
 
     $saved = @{}
@@ -182,7 +184,11 @@ function Invoke-ChildScript {
 
     try {
         $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $ScriptArguments
-        $output = & $hostPath @arguments 2>&1 | Out-String
+        if ($PipeInput) {
+            $output = $InputText | & $hostPath @arguments 2>&1 | Out-String
+        } else {
+            $output = & $hostPath @arguments 2>&1 | Out-String
+        }
         return [pscustomobject]@{
             ExitCode = $LASTEXITCODE
             Output   = $output
@@ -1316,6 +1322,159 @@ try {
                 Assert-Equal 4 $result.ExitCode ("check-api-region exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
                 Assert-Match $result.Output 'Request failed'
             }
+
+            $arfScript = Join-Path $root 'arf.ps1'
+
+            Test-Case 'arf.ps1 proxy list shows groups from the controller' {
+                $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                    'proxy', 'list', '--clash-api', $serverBase)
+                Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+                Assert-Match $result.Output 'AI-ONLY\s+Selector'
+                Assert-Match $result.Output 'AUTO\s+URLTest'
+            }
+
+            Test-Case 'arf.ps1 proxy passes JSON through and accepts --option=value syntax' {
+                $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                    'proxy', 'chains', '--keyword=cloudcode', "--clash-api=$serverBase", '--timeout=5', '--json')
+                Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+                $trimmed = $result.Output.Trim()
+                Assert-True ($trimmed.StartsWith('{') -and $trimmed.EndsWith('}')) 'CLI output is not a single JSON object.'
+                $json = $trimmed | ConvertFrom-Json
+                Assert-True $json.Ok
+                Assert-Equal 1 ([int]$json.ConnectionCount)
+                Assert-Equal 'AI-ONLY > node-1' ([string]$json.Rows[0].Chain)
+            }
+
+            Test-Case 'arf.ps1 proxy probe propagates exit code 2 for a missing group' {
+                $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                    'proxy', 'probe', 'missing-group', '--clash-api', $serverBase)
+                Assert-Equal 2 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+                Assert-Match $result.Output 'was not found by the proxy controller'
+            }
+
+            Test-Case 'arf.ps1 region propagates the location-rejected exit code and hides the key' {
+                $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                    'region', '--no-proxy', "--base-url=$serverBase", '--path', '/location', '--timeout', '5') `
+                    -Environment @{ GEMINI_API_KEY = 'cli-secret-key-do-not-print'; GOOGLE_API_KEY = $null }
+                Assert-Equal 1 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+                Assert-Match $result.Output 'rejected this exit region'
+                Assert-False ($result.Output -match 'cli-secret-key-do-not-print') 'arf.ps1 printed the API key.'
+            }
+        }
+
+        Write-Section 'Unified CLI (arf.ps1)'
+
+        $arfScript = Join-Path $root 'arf.ps1'
+
+        Test-Case 'arf.ps1 --version reports the VERSION file' {
+            $expected = ([System.IO.File]::ReadAllText((Join-Path $root 'VERSION'))).Trim()
+            $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('--version')
+            Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+            Assert-Equal ("antigravity-region-fix {0}" -f $expected) $result.Output.Trim()
+        }
+
+        Test-Case 'arf.ps1 --help, help <command> and <command> --help succeed' {
+            $general = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('--help')
+            Assert-Equal 0 $general.ExitCode
+            Assert-Match $general.Output 'Usage:'
+            Assert-Match $general.Output 'proxy\s+Show active proxy chains'
+
+            $proxyHelp = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('help', 'proxy')
+            Assert-Equal 0 $proxyHelp.ExitCode
+            Assert-Match $proxyHelp.Output 'proxy probe <group>'
+
+            $doctorHelp = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('doctor', '--help')
+            Assert-Equal 0 $doctorHelp.ExitCode
+            Assert-Match $doctorHelp.Output 'Usage: \.\\arf\.ps1 doctor'
+        }
+
+        Test-Case 'arf.ps1 rejects unknown commands and help topics with exit code 2' {
+            $command = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('bogus')
+            Assert-Equal 2 $command.ExitCode ("arf exited with {0}.`n{1}" -f $command.ExitCode, $command.Output)
+            Assert-Match $command.Output "Unknown command 'bogus'"
+
+            $topic = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('help', 'bogus')
+            Assert-Equal 2 $topic.ExitCode ("arf exited with {0}.`n{1}" -f $topic.ExitCode, $topic.Output)
+            Assert-Match $topic.Output "Unknown command 'bogus'"
+        }
+
+        Test-Case 'arf.ps1 rejects single-dash options with a --kebab-case hint' {
+            $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                'doctor', '-ProxyUrl', '127.0.0.1:7897')
+            Assert-Equal 2 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+            Assert-Match $result.Output 'Options use --kebab-case'
+        }
+
+        Test-Case 'arf.ps1 rejects out-of-range, missing and switch values for options' {
+            $range = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('monitor', '--duration', '0')
+            Assert-Equal 2 $range.ExitCode ("arf exited with {0}.`n{1}" -f $range.ExitCode, $range.Output)
+            Assert-Match $range.Output 'between 1 and 3600'
+
+            $missing = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('doctor', '--proxy-url')
+            Assert-Equal 2 $missing.ExitCode ("arf exited with {0}.`n{1}" -f $missing.ExitCode, $missing.Output)
+            Assert-Match $missing.Output 'requires a value'
+
+            $switchValue = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @('doctor', '--skip-rules=yes')
+            Assert-Equal 2 $switchValue.ExitCode ("arf exited with {0}.`n{1}" -f $switchValue.ExitCode, $switchValue.Output)
+            Assert-Match $switchValue.Output 'does not take a value'
+        }
+
+        Test-Case 'arf.ps1 region refuses --api-key and does not echo the value' {
+            $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                'region', '--api-key=super-secret-value')
+            Assert-Equal 2 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+            Assert-Match $result.Output 'API keys are not accepted as CLI options'
+            Assert-False ($result.Output -match 'super-secret-value') 'arf.ps1 echoed the rejected API key.'
+        }
+
+        Test-Case 'arf.ps1 doctor dispatches with skipped network and offline rules' {
+            $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                'doctor', '--skip-network', '--skip-winhttp', '--config', $fixturePath)
+            Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+            Assert-Match $result.Output 'daily-cloudcode-pa\.googleapis\.com'
+        }
+
+        Test-Case 'arf.ps1 rules --json emits one JSON object with no banners' {
+            $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                'rules', 'daily-cloudcode-pa.googleapis.com', "--config=$fixturePath", '--json')
+            Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+            $trimmed = $result.Output.Trim()
+            Assert-True ($trimmed.StartsWith('{') -and $trimmed.EndsWith('}')) 'CLI output is not a single JSON object.'
+            $json = $trimmed | ConvertFrom-Json
+            Assert-True $json.Ok
+            Assert-True $json.Matched
+            Assert-Equal 'DOMAIN-KEYWORD' ([string]$json.Rule.Type)
+            Assert-Equal 'AI-ONLY' ([string]$json.Rule.Policy)
+            Assert-Equal 0 (@($json.SkippedTypes.PSObject.Properties).Count)
+        }
+
+        Test-Case 'arf.ps1 monitor maps options and refuses to overwrite without --force' {
+            $logPath = Join-Path $tempRoot 'cli-netmon.log'
+            [System.IO.File]::WriteAllText($logPath, 'sentinel', (New-Object System.Text.UTF8Encoding($false)))
+            $refused = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                'monitor', '--duration', '1', '--output', $logPath)
+            Assert-Equal 2 $refused.ExitCode ("arf exited with {0}.`n{1}" -f $refused.ExitCode, $refused.Output)
+            Assert-Match $refused.Output 'already exists'
+            Assert-Equal 'sentinel' ([System.IO.File]::ReadAllText($logPath))
+        }
+
+        Test-Case 'arf.ps1 launch --wait returns the application exit code' {
+            $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
+                'launch', '--no-proxy-check', '--wait', 'cmd.exe', '/c', 'exit', '7')
+            Assert-Equal 7 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+        }
+
+        Test-Case 'arf.ps1 interactive menu exits on choice 0' {
+            $result = Invoke-ChildScript -ScriptPath $arfScript -PipeInput -InputText '0'
+            Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+            Assert-Match $result.Output 'interactive menu'
+            Assert-Match $result.Output 'Full diagnostics'
+        }
+
+        Test-Case 'arf.ps1 interactive menu ends on EOF instead of looping' {
+            $result = Invoke-ChildScript -ScriptPath $arfScript -PipeInput -InputText ''
+            Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
+            Assert-Equal 2 ([regex]::Matches($result.Output, '=== Menu ===')).Count
         }
     }
 } finally {

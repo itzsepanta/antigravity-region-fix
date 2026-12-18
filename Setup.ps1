@@ -10,7 +10,8 @@
     related environment variables are configured.
 
     This script is read-only. It does not install anything and does not change
-    the execution policy.
+    the execution policy. It is optional: arf.ps1 and the tools in tools\ work
+    without running Setup.ps1 first.
 
 .PARAMETER ProxyUrl
     Proxy endpoint used for the optional reachability check. Defaults to
@@ -147,6 +148,7 @@ if ($null -ne (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) 
 }
 
 $requiredFiles = @(
+    'arf.ps1',
     'tools\doctor.ps1',
     'tools\netmon.ps1',
     'tools\proxy-chains.ps1',
@@ -264,8 +266,8 @@ if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY) -and [string]::IsNullOrWhi
 Write-Host ''
 Write-Host '=== Next steps ===' -ForegroundColor Cyan
 Write-Host '  1. Start your proxy client and confirm its HTTP port.'
-Write-Host '  2. .\tools\doctor.ps1'
-Write-Host '  3. Read docs\checklist.md and follow the layers in order.'
+Write-Host '  2. .\arf.ps1 doctor      (or .\arf.ps1 for the interactive menu)'
+Write-Host '  3. .\arf.ps1 help        (or read docs\checklist.md)'
 Write-Host ''
 
 if ($script:RequiredFailures -gt 0) {
