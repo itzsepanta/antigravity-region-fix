@@ -10,7 +10,9 @@ commands shown.
 
 | Run | Command | Result |
 |---|---|---|
-| Full test suite | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-tests.ps1` | **47 passed, 0 failed**, exit code 0 |
+| Full test suite, Windows PowerShell 5.1 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-tests.ps1` | **47 passed, 0 failed**, exit code 0 |
+| Full test suite, PowerShell 7.7.1 | `pwsh -NoProfile -File .\tests\run-tests.ps1` | **47 passed, 0 failed**, exit code 0 |
+| Full test suite, PowerShell 7.4.7 (dotnet tool) | `pwsh -NoProfile -File .\tests\run-tests.ps1` | **47 passed, 0 failed**, exit code 0 |
 | Environment check | `.\Setup.ps1 -SkipNetwork` | Passed, exit code 0 |
 | Offline doctor | `.\tools\doctor.ps1 -SkipNetwork -SkipWinHttp -ConfigPath .\tests\fixtures\rules-sample.yaml` | Completed, exit code 0 |
 | Parser check | part of the suite (`[System.Management.Automation.Language.Parser]`) | 15 scripts, 0 errors |
@@ -25,7 +27,7 @@ Date: 2026-12-18.
 |---|---|
 | OS | Microsoft Windows 11 Pro Insider Preview, version 10.0.26220, build 26220 |
 | PowerShell | Windows PowerShell 5.1.26100.9492 (Desktop), .NET 4.0.30319 |
-| PowerShell 7 | Not installed on this machine |
+| PowerShell 7 | 7.7.1 (official `win-x64` portable build) and 7.4.7 (dotnet tool), run side by side for verification; neither is installed system-wide |
 | Privileges | Standard user (not elevated) |
 | Python | 3.11.5 present, **not used** by any test or tool |
 | Pester | 3.4.0 present, **not used** (the suite has its own assertions) |
@@ -47,9 +49,11 @@ Date: 2026-12-18.
   timeout, or act as a minimal forward proxy. This makes request, proxy,
   timeout and header behaviour testable without external network access.
 - **Child-process smoke tests** that invoke each script with
-  `powershell.exe -File`, capture stdout/stderr and assert on exit codes and
-  output. This catches parameter-binding and exit-code regressions that
-  in-process calls would hide.
+  `-NoProfile -ExecutionPolicy Bypass -File` in the same PowerShell edition as
+  the suite, capture stdout/stderr and assert on exit codes and output. This
+  catches parameter-binding and exit-code regressions that in-process calls
+  would hide. The executable is resolved from the process path, then `$PSHOME`,
+  then `PATH`, so the suite also works when PowerShell runs as a dotnet tool.
 - **Parsing test** over every `.ps1` and `.psm1` file, so a syntax error in an
   unexercised branch still fails the suite.
 
@@ -78,6 +82,18 @@ Full output of the recorded run:
 ============================================
 Passed: 47  Failed: 0
 ```
+
+### PowerShell 7 timeout exception difference
+
+The first GitHub Actions run exposed a real .NET difference. Windows PowerShell
+5.1 reports an `HttpClient` timeout as a `TaskCanceledException`; PowerShell 7
+on .NET 8 surfaces it as a `MethodInvocationException` wrapping
+`TaskCanceledException` and `TimeoutException`, with a `SocketException` as the
+innermost exception. The wrapper originally inspected only the innermost
+exception, so the timeout was reported as a generic error and the integration
+test failed. `Invoke-HttpRequest` now walks the full exception chain and also
+recognises the `HttpClient.Timeout` message. The suite passes on PowerShell
+7.7.1, 7.4.7 and Windows PowerShell 5.1 after the fix.
 
 ---
 
@@ -108,11 +124,12 @@ which is the same code path used for a longer capture.
 
 Be aware of these gaps before relying on a check:
 
-1. **PowerShell 7 was not run locally.** It is not installed on this machine.
-   `.github/workflows/windows-ci.yml` runs the same suite under both
-   `powershell` and `pwsh` on `windows-latest`; the badge in `README.md` shows
-   the current status. Syntax used is PowerShell 5.1-compatible, so 7 is
-   expected to pass, but "expected" is not "verified".
+1. **GitHub-hosted CI has not yet been observed green.** The suite passes
+   locally under Windows PowerShell 5.1, PowerShell 7.7.1 and PowerShell 7.4.7.
+   `.github/workflows/windows-ci.yml` runs the same suite under `powershell` and
+   `pwsh` on `windows-latest`; the badge in `README.md` shows the current
+   status. The first CI run failed on a real .NET 8 timeout-classification
+   difference (fixed above); the follow-up run is the authoritative check.
 2. **No real Google AI request with a real key.** No API key was available.
    `check-api-region.ps1` was tested against the local HTTP server for the
    accepted, location-rejected and credential paths, and for the guarantee

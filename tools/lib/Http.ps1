@@ -114,15 +114,32 @@
         $result.Content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
     } catch {
         $exception = $_.Exception
-        $inner = $exception
-        while ($null -ne $inner.InnerException) { $inner = $inner.InnerException }
 
-        if ($inner -is [System.Threading.Tasks.TaskCanceledException] -or
-            $inner -is [System.OperationCanceledException] -or
-            $exception -is [System.Threading.Tasks.TaskCanceledException] -or
-            $exception -is [System.OperationCanceledException]) {
+        # .NET Framework reports an HttpClient timeout as a
+        # TaskCanceledException. .NET 8 (PowerShell 7) wraps a TimeoutException
+        # inside the TaskCanceledException, so inspect the whole chain instead
+        # of only the innermost exception.
+        $isTimeout = $false
+        $current = $exception
+        while ($null -ne $current) {
+            if ($current -is [System.Threading.Tasks.TaskCanceledException] -or
+                $current -is [System.OperationCanceledException] -or
+                $current -is [System.TimeoutException]) {
+                $isTimeout = $true
+                break
+            }
+            $current = $current.InnerException
+        }
+        if (-not $isTimeout -and
+            $exception.Message -match 'HttpClient\.Timeout|timed out') {
+            $isTimeout = $true
+        }
+
+        if ($isTimeout) {
             $result.Error = "Request timed out after $TimeoutSeconds seconds."
         } else {
+            $inner = $exception
+            while ($null -ne $inner.InnerException) { $inner = $inner.InnerException }
             $message = $inner.Message
             if ([string]::IsNullOrWhiteSpace($message)) { $message = $exception.Message }
             $result.Error = $message

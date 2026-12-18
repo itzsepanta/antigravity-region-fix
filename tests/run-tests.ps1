@@ -34,7 +34,34 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $modulePath = Join-Path $root 'tools\AntigravityRegionFix.psm1'
 $fixturePath = Join-Path $PSScriptRoot 'fixtures\rules-sample.yaml'
+
+# Child scripts must run in the same PowerShell edition as the suite. The
+# process path normally identifies that executable, but a PowerShell installed
+# as a dotnet tool runs inside dotnet.exe, and PowerShell 7 on some systems is
+# hosted by a launcher. Fall back to the well-known executable location and
+# finally to PATH so that the smoke tests keep working in every installation.
 $hostPath = (Get-Process -Id $PID).Path
+if ($hostPath -notmatch '(?i)(pwsh|powershell)\.exe$') {
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        $candidateName = 'pwsh.exe'
+    } else {
+        $candidateName = 'powershell.exe'
+    }
+
+    $candidate = Join-Path $PSHOME $candidateName
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        $hostPath = $candidate
+    } else {
+        $command = Get-Command $candidateName -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $command) {
+            $hostPath = $command.Source
+        }
+    }
+}
+
+if ($hostPath -notmatch '(?i)(pwsh|powershell)\.exe$') {
+    throw ("Could not locate a PowerShell executable for the child-process tests. Detected: {0}" -f $hostPath)
+}
 
 Import-Module $modulePath -Force
 
@@ -64,9 +91,17 @@ function Test-Case {
         Write-Host ("  PASS  {0}" -f $Name) -ForegroundColor Green
     } catch {
         $script:Failed++
-        [void]$script:Failures.Add(("{0} / {1}: {2}" -f $script:CurrentSection, $Name, $_.Exception.Message))
+        $failure = ("{0} / {1}: {2}" -f $script:CurrentSection, $Name, $_.Exception.Message)
+        [void]$script:Failures.Add($failure)
         Write-Host ("  FAIL  {0}" -f $Name) -ForegroundColor Red
         Write-Host ("        {0}" -f $_.Exception.Message) -ForegroundColor DarkRed
+
+        # Emit a workflow command so the failure appears as a check annotation.
+        # The test log itself is not always retrievable from every network.
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            $escaped = $failure.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host ("::error title=Test failed::{0}" -f $escaped)
+        }
     }
 }
 
