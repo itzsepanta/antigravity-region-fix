@@ -3,6 +3,11 @@
 Work through this in order. Every step has a pass condition. If a step fails,
 stop and fix it there; do not skip ahead.
 
+The commands below use the unified CLI (`.\arf.ps1`). Every command has a
+direct tool-script equivalent in `tools\`; see the tables in
+[`README.md`](../README.md). Prefer environment variables over command-line
+options for secrets (`$env:CLASH_SECRET`, `$env:GEMINI_API_KEY`).
+
 ---
 
 ## 0. Record the scene (1 minute)
@@ -20,10 +25,11 @@ just "it does not work".
 ## 1. Is the proxy reachable at all? (1 minute)
 
 ```powershell
-.\tools\doctor.ps1 -ProxyUrl "127.0.0.1:7897"
+.\arf.ps1 network --proxy-url "127.0.0.1:7897"
 ```
 
-- [ ] `Proxy probe` reports `204`
+- [ ] Check 3 reports `Proxy reached gstatic.com/generate_204 (HTTP 204)`
+- [ ] Exit code is `0`
 
 Or with the built-in client:
 
@@ -34,52 +40,64 @@ curl.exe -s -o NUL -w "%{http_code}`n" -x http://127.0.0.1:7897 `
 
 - [ ] Returns `204`
 
-Fails → the proxy is not running, the port is wrong, or a rule sends this
-domain to an unusable node.
+Fails (exit code `1`) → the proxy is not running, the port is wrong, or a rule
+sends this domain to an unusable node. An invalid proxy endpoint exits `2`
+without changing anything.
 
 ---
 
 ## 2. Where is the exit? (1 minute)
 
 ```powershell
-.\tools\doctor.ps1 -ProxyUrl "127.0.0.1:7897"
+.\arf.ps1 doctor --skip-rules
 ```
 
-- [ ] Record `ip`, `country` and `org` (ASN) from the `Exit GeoIP` section
+- [ ] Record `IP`, `Country` and `ASN/Org` from section 4 (`Exit region`)
 
-**Note:** `country` is a third-party database opinion. It is reference
-material, not evidence that Google accepts the region.
+**Note:** `Country` is a third-party GeoIP database opinion. It is reference
+material, not evidence that Google accepts the region. A warning (for example
+"Could not determine the exit region") does not change the exit code by itself.
 
 ---
 
 ## 3. Is the process using the proxy? (3 minutes)
 
 ```powershell
-.\tools\netmon.ps1 -DurationSeconds 120 -ProcessFilter "your-app|language_server"
+.\arf.ps1 monitor --duration 120 --process "your-app|language_server"
 ```
 
 Make the application perform a real request while sampling runs.
 
 - [ ] Every remote endpoint for that PID is the proxy endpoint
 - [ ] No public-IP remote endpoints for that PID
+- [ ] If `--output` points at an existing file, pass `--force` only when you
+      intend to overwrite it
 
 Direct connections → layer 1 problem: environment variables, TUN mode, or
 in-application proxy settings. See [`fixes.md`](fixes.md).
+
+Remember the UDP/QUIC limitation: `monitor` samples established TCP connections
+only, so absence of direct TCP rows is not proof that no QUIC traffic exists.
 
 ---
 
 ## 4. Do the rules cover the domain? (2 minutes)
 
 ```powershell
-.\tools\rule-match.ps1 daily-cloudcode-pa.googleapis.com
-.\tools\proxy-chains.ps1 cloudcode-pa
+.\arf.ps1 rules daily-cloudcode-pa.googleapis.com
+.\arf.ps1 proxy cloudcode-pa
 ```
 
-- [ ] The matching rule is **the one you wrote**
-- [ ] `chains` contains the group you expected
-- [ ] The node in `chains` is one you already verified
+Pass `--config .\config.yaml` to the first command to inspect a saved file
+offline instead of the running controller's loaded rules.
 
-Fails → layer 2 problem. Read the five traps in
+- [ ] The matching rule (exit code `0`) is **the one you wrote**
+- [ ] `proxy` shows a chain containing the group you expected
+- [ ] The node in the chain is one you already verified
+
+`rules` exits `2` when no offline-evaluable rule matched (or the domain was
+invalid); the final `MATCH`/final policy may still apply. Exit `1` means the
+rule source could not be read. Fails → layer 2 problem. Read the five traps in
 [`clash-notes.md`](clash-notes.md).
 
 ---
@@ -87,14 +105,22 @@ Fails → layer 2 problem. Read the five traps in
 ## 5. Is the region accepted? (2 minutes)
 
 Verify with a request that carries **real credentials**. A keyless `401` or
-`API_KEY_INVALID` is not evidence that the region is accepted.
+`API_KEY_INVALID` is not evidence that the region is accepted; the location
+check was never evaluated.
 
 ```powershell
 $env:GEMINI_API_KEY = "your-own-key"
-.\tools\check-api-region.ps1
+.\arf.ps1 region
 ```
 
-- [ ] No `User location is not supported` in the response
+- [ ] Exit code `0`: HTTP 200, so this request was not location-rejected
+- [ ] Exit code `1`: Google explicitly rejected the exit region
+
+Exit `2` means invalid input or a credential/authentication/permission
+problem; exit `3` means quota, invalid request, non-location precondition or an
+unrecognized HTTP result; exit `4` means a network failure. In all of those
+cases the region verdict is **not evaluated / unknown**; inspect the printed
+status and message.
 
 Still rejected → layer 3 problem. A/B test other nodes, or consider an
 account-region restriction. See [`fixes.md`](fixes.md).

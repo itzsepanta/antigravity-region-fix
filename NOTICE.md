@@ -33,9 +33,21 @@ Upstream material adapted:
   `x-goog-api-key` header, never in the query string, and is never printed.
 - `tools/launch-with-proxy.ps1` was added to start an application with proxy
   environment variables in its process environment.
-- `Setup.ps1` was added to validate the local environment without changing it.
+- `Setup.ps1` was added as an optional read-only environment check; it is not
+  required before running `arf.ps1` or the tools in `tools/`.
+- `arf.ps1` unified CLI (with an interactive menu, `--help`, and
+  `--version`) dispatches to the tool scripts with `--kebab-case` options.
+  `proxy chains` and `rules` support `--json`; tool scripts expose the same
+  `-Json` switch.
+- Client-side hardening added by this port: proxy/controller URLs with
+  embedded credentials are rejected without echoing the value; displayed
+  proxy values redact credentials, paths, queries, and fragments; `monitor`
+  refuses to overwrite an existing log without `-Force`; `region` rejects
+  API-key command-line options in `arf.ps1` and masks the key in output.
 - `tests/` and `.github/workflows/windows-ci.yml` were added. The tests use a
-  local loopback HTTP server and require no external network access.
+  local loopback HTTP server and require no external network access. CI runs
+  on Windows PowerShell 5.1 and PowerShell 7, with static parse/BOM checks
+  and an optional PSScriptAnalyzer step.
 - An upstream inconsistency was corrected: a `400 API_KEY_INVALID` (or any
   `401`) response means the location check was **not evaluated**. It is not
   evidence that the region is supported. See `docs/symptoms.md`.

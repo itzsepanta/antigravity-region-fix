@@ -19,8 +19,13 @@ Most cores expose an HTTP external controller. This port uses that API:
 ```powershell
 $env:CLASH_API = "http://127.0.0.1:9090"
 $env:CLASH_SECRET = "your-controller-secret"
+.\arf.ps1 proxy
+# Or call the tool script directly:
 .\tools\proxy-chains.ps1
 ```
+
+Add `--json` (CLI) or `-Json` (direct script) to emit a single JSON object
+for automation; exit codes stay the same.
 
 Each connection has three important fields:
 
@@ -35,15 +40,22 @@ sent the domain into which group, and which node carried it.
 
 On Windows, only the HTTP(S) controller is supported. Unix sockets and named
 pipes are not used by these scripts. Enable the HTTP external controller in the
-proxy client and keep it bound to loopback.
+proxy client and keep it bound to loopback. Controller URLs must be root
+HTTP(S) URLs with no embedded credentials, query string, or fragment.
 
 ### Side B: the operating system
 
 On Windows the sampler uses `Get-NetTCPConnection`:
 
 ```powershell
+.\arf.ps1 monitor --duration 120 --process "YourApp|helper|language_server"
+# Or:
 .\tools\netmon.ps1 -DurationSeconds 120 -ProcessFilter "YourApp|helper|language_server"
 ```
+
+An existing `--output` log file is protected: the tool exits `2` unless you
+pass `--force` (`-Force` on the direct script). If only some sampling ticks
+fail, the run warns and exits `0`; if every tick fails, it exits `1`.
 
 Classification is simple:
 
@@ -58,14 +70,14 @@ Classification is simple:
 
 ```powershell
 # 1. Start sampling for two minutes
-.\tools\netmon.ps1 -DurationSeconds 120 -ProcessFilter "Antigravity|language_server"
+.\arf.ps1 monitor --duration 120 --process "Antigravity|language_server"
 
 # 2. Make the application perform a real request (send a message, trigger a fetch)
 
 # 3. Inspect the A side: which group and node carried the domain
-.\tools\proxy-chains.ps1 cloudcode-pa
+.\arf.ps1 proxy cloudcode-pa
 
-# 4. The B-side summary is printed when netmon finishes
+# 4. The B-side summary is printed when monitor finishes
 ```
 
 ## How to read the result
@@ -101,5 +113,6 @@ Node and reads only environment variables. The UI log looks healthy, but the
 process doing the real work connects directly.
 
 This is why side B must be grouped by **PID**, not by application name. It is
-also why `tools\launch-with-proxy.ps1` exists: it puts the proxy variables into
-the process environment of the application it starts.
+also why `.\arf.ps1 launch` (`tools\launch-with-proxy.ps1`) exists: it puts the
+proxy variables into the process environment of the application it starts and
+restores its own variables afterward.

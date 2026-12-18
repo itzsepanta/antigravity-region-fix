@@ -8,17 +8,21 @@ commands shown.
 
 ## Result summary
 
+<!-- CI-RESULTS-START -->
+
 | Run | Command | Result |
 |---|---|---|
-| Full test suite, Windows PowerShell 5.1 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-tests.ps1` | **47 passed, 0 failed**, exit code 0 |
-| Full test suite, PowerShell 7.7.1 | `pwsh -NoProfile -File .\tests\run-tests.ps1` | **47 passed, 0 failed**, exit code 0 |
-| Full test suite, PowerShell 7.4.7 (dotnet tool) | `pwsh -NoProfile -File .\tests\run-tests.ps1` | **47 passed, 0 failed**, exit code 0 |
-| Environment check | `.\Setup.ps1 -SkipNetwork` | Passed, exit code 0 |
+| Full test suite, Windows PowerShell 5.1.26100.9492 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-tests.ps1` | **94 passed, 0 failed**, exit code 0 |
+| Full test suite, PowerShell 7.4.7 | `pwsh -NoProfile -File .\tests\run-tests.ps1` | **94 passed, 0 failed**, exit code 0 |
+| Environment check | `.\Setup.ps1 -SkipNetwork` (both editions) | Passed, exit code 0 |
 | Offline doctor | `.\tools\doctor.ps1 -SkipNetwork -SkipWinHttp -ConfigPath .\tests\fixtures\rules-sample.yaml` | Completed, exit code 0 |
-| Parser check | part of the suite (`[System.Management.Automation.Language.Parser]`) | 15 scripts, 0 errors |
-| GitHub Actions, PowerShell 7 + 5.1 | runs `50254463389` (push) and `50254468887` (pull_request) on commit `995d8da` | **Both jobs success** (`Run test suite` and `Run environment check`) |
+| Static validation | `[System.Management.Automation.Language.Parser]` and UTF-8 BOM byte check over every script | 18 `.ps1`/`.psm1` files, 0 parse errors, 18 with BOM |
+| PSScriptAnalyzer (informational) | Local run of the workflow step against a temporary module copy | 0 errors, 223 warnings (208 `PSAvoidUsingWriteHost`, 15 annotated) |
+| GitHub Actions | CI runs on `main` | _Pending push; recorded below after the workflow runs._ |
 
 Date: 2026-12-18.
+
+<!-- CI-RESULTS-END -->
 
 ---
 
@@ -28,11 +32,16 @@ Date: 2026-12-18.
 |---|---|
 | OS | Microsoft Windows 11 Pro Insider Preview, version 10.0.26220, build 26220 |
 | PowerShell | Windows PowerShell 5.1.26100.9492 (Desktop), .NET 4.0.30319 |
-| PowerShell 7 | 7.7.1 (official `win-x64` portable build) and 7.4.7 (dotnet tool), run side by side for verification; neither is installed system-wide |
+| PowerShell 7 | 7.4.7 (`pwsh` installed with `dotnet tool install --global PowerShell --version 7.4.7`; an earlier run in the same session used the portable 7.4.7 zip with the same results) |
 | Privileges | Standard user (not elevated) |
 | Python | 3.11.5 present, **not used** by any test or tool |
 | Pester | 3.4.0 present, **not used** (the suite has its own assertions) |
+| PSScriptAnalyzer | Not installed persistently; saved to a temporary folder with `Save-PSResource` only to exercise the optional CI lint step locally |
 | Network | Not required by the suite; one local loopback listener is opened |
+
+PowerShell 7.7.1 was mentioned in an earlier revision of this page. That
+build was not available for the recorded runs on this page; the results here
+are from PowerShell 7.4.7 only.
 
 ---
 
@@ -42,8 +51,8 @@ Date: 2026-12-18.
 
 - **Custom assertions** (`Assert-Equal`, `Assert-True`, `Assert-Match`,
   `Assert-Throws`) with a `Test-Case` wrapper that records pass/fail and keeps
-  going. Pester 3.4.0 was avoided deliberately: it predates the syntax used by
-  most current Pester examples and would make the tests fragile.
+  going. Failures are emitted as `::error` workflow annotations under GitHub
+  Actions so a failure stays visible even when job logs cannot be downloaded.
 - **A local HTTP server** (`ArfixTestHttpServer`) compiled from C# with
   `Add-Type`. It listens on a loopback port, records the request line, method,
   body and headers, and can answer with a fixed status, sleep past the client
@@ -55,8 +64,9 @@ Date: 2026-12-18.
   catches parameter-binding and exit-code regressions that in-process calls
   would hide. The executable is resolved from the process path, then `$PSHOME`,
   then `PATH`, so the suite also works when PowerShell runs as a dotnet tool.
-- **Parsing test** over every `.ps1` and `.psm1` file, so a syntax error in an
-  unexercised branch still fails the suite.
+- **Parsing and encoding tests** over every `.ps1` and `.psm1` file, so a
+  syntax error in an unexercised branch or a script saved without the UTF-8
+  BOM still fails the suite.
 
 The suite writes temporary files under `tests/.tmp/` (git-ignored) and removes
 them at the end of the run.
@@ -67,34 +77,44 @@ them at the end of the run.
 
 | Group | Tests | Result |
 |---|---|---|
-| Script parsing | 2 | All scripts parse; module exports the documented 22 functions |
-| Proxy endpoint parsing | 7 | host:port, URL form, IPv6 literal, non-HTTP scheme rejection, invalid input, case-insensitive env vars, per-user system proxy |
+| Script parsing | 3 | All scripts parse; all 18 scripts have the UTF-8 BOM; module exports the documented 26 functions |
+| Proxy endpoint parsing | 12 | host:port, URL form, IPv6, unsupported schemes, invalid input, credentials rejected without echo, port bounds, WinINET per-scheme proxy lists, `Protect-ProxyValue` redaction and IPv6 canonicalization, case-insensitive env vars, per-user system proxy |
 | Address classification | 3 | Loopback/private/link-local/CGNAT vs public; host names and host:port |
-| Rule parsing and matching | 10 | `rules:` extraction, no-`rules:` fallback, comma policies, supported types, skipped types, first-match, no-match, path with spaces/brackets/non-ASCII, controller URL resolution, connection-row flattening |
-| Connection log aggregation | 2 | Proxied/direct/local/malformed classification; missing file error |
-| Google AI error classification | 5 | 200, `FAILED_PRECONDITION` location, credential errors, 401/403/429, unknown |
+| Rule parsing and matching | 14 | `rules:` extraction, fallback, comma policies, quoted fields/escaped commas/trailing comments, domain normalization, `?` wildcard, supported and skipped types, first match, no match, unusual paths, controller URL resolution and credential rejection, connection-row flattening and deduplication |
+| Connection log aggregation | 4 | Proxied/direct/local/malformed classification; missing file; host normalization for `localhost`, IPv4-mapped IPv6 and expanded IPv6 |
+| Google AI error classification | 6 | 200 accepted; explicit location message rejected; credential errors not evaluated; invalid request and non-location precondition; 401/403/429; unknown |
 | Windows argument quoting | 1 | `CommandLineToArgvW` quoting rules |
 | HTTP integration (local server) | 8 | Direct 200, 404 as data, request headers, POST body, forward-proxy absolute target, timeout, closed port, TCP endpoint probe |
-| Tool smoke tests (child processes) | 9 | `Setup.ps1`, offline `doctor.ps1`, `rule-match.ps1`, unreachable controller, missing executable, 2-second `netmon.ps1`, and three `check-api-region.ps1` cases including key redaction |
+| Tool smoke tests (child processes) | 31 | `Setup.ps1` validation and redaction; offline `doctor.ps1`; `rule-match.ps1` text/JSON/error paths; `proxy-chains.ps1` JSON, error and credential-rejection paths; `launch-with-proxy.ps1`; `netmon.ps1` sampling and overwrite protection; `exit-probe.ps1` non-Selector, missing group and restore-failure paths; `check-api-region.ps1` accepted, rejected, credential redaction, input validation and network failure; `arf.ps1` proxy/rules/region dispatch against the loopback server |
+| Unified CLI (`arf.ps1`) | 12 | `--version`, help topics, unknown commands/options exit `2`, range and switch-value validation, `region --api-key` refusal without echo, `doctor` dispatch, `rules --json`, `monitor` option mapping and overwrite protection, `launch --wait` exit-code passthrough, interactive menu exit and EOF handling |
 
-Full output of the recorded run:
+Full output of the recorded Windows PowerShell 5.1 run (same total on
+PowerShell 7.4.7):
 
 ```
 ============================================
-Passed: 47  Failed: 0
+Passed: 94  Failed: 0
 ```
 
 ### PowerShell 7 timeout exception difference
 
-The first GitHub Actions run exposed a real .NET difference. Windows PowerShell
-5.1 reports an `HttpClient` timeout as a `TaskCanceledException`; PowerShell 7
-on .NET 8 surfaces it as a `MethodInvocationException` wrapping
-`TaskCanceledException` and `TimeoutException`, with a `SocketException` as the
-innermost exception. The wrapper originally inspected only the innermost
-exception, so the timeout was reported as a generic error and the integration
-test failed. `Invoke-HttpRequest` now walks the full exception chain and also
-recognises the `HttpClient.Timeout` message. The suite passes on PowerShell
-7.7.1, 7.4.7 and Windows PowerShell 5.1 after the fix.
+The first GitHub Actions run of the earlier 47-test suite exposed a real .NET
+difference. Windows PowerShell 5.1 reports an `HttpClient` timeout as a
+`TaskCanceledException`; PowerShell 7 on .NET 8 surfaces it as a
+`MethodInvocationException` wrapping `TaskCanceledException` and
+`TimeoutException`, with a `SocketException` as the innermost exception.
+`Invoke-HttpRequest` now walks the full exception chain and also recognises the
+`HttpClient.Timeout` message, and a regression test covers the timeout path on
+both editions.
+
+### `pwsh -File` argument splitting
+
+When Windows PowerShell 7 is invoked as `pwsh -File script.ps1` from another
+program, a native argument such as `--config=http://host:port` can be split at
+the colon before the script receives it. The scripts parse `--option=value`
+and `--option value` identically once the tokens arrive; the test suite passes
+URL- and path-like values as separate arguments for this reason, and the
+README notes the same caveat for `pwsh -File` users.
 
 ---
 
@@ -102,51 +122,76 @@ recognises the `HttpClient.Timeout` message. The suite passes on PowerShell
 
 `Setup.ps1 -SkipNetwork` reported:
 
-- Windows and PowerShell detected, 64-bit, execution policy `RemoteSigned`
-- TLS 1.2 available, `System.Net.Http.HttpClient` available
-- `Get-NetTCPConnection` available
-- All 15 tool files present; module self-test passed
-- Not elevated (informational), `NO_PROXY` set, no `CLASH_API` or
-  `GEMINI_API_KEY` in the environment
+- Windows 10.0.26220 detected, PowerShell 5.1.26100.9492 (Desktop), 64-bit
+- Execution policy (CurrentUser) `RemoteSigned`; TLS 1.2 available;
+  `System.Net.Http.HttpClient` available; `Get-NetTCPConnection` available
+- All 16 tool files present; module self-test passed
+- Not elevated (informational), `NO_PROXY` set, no `CLASH_API`,
+  `CLASH_SECRET`, or `GEMINI_API_KEY` in the environment
 - Exit code 0
 
-`doctor.ps1 -SkipNetwork -SkipWinHTTP -ConfigPath tests/fixtures/rules-sample.yaml`
-reported the WinINET setting (disabled on this machine), read 7 fixture rules,
-matched `daily-cloudcode-pa.googleapis.com` to the expected
-`DOMAIN-KEYWORD,cloudcode-pa -> AI-ONLY` rule, and listed 2 skipped `GEOIP`
-rules. No proxy or GeoIP request was made, by design of the flags.
+The same command under PowerShell 7.4.7 also exited 0.
+
+`tools\doctor.ps1 -SkipNetwork -SkipWinHttp -ConfigPath tests/fixtures/rules-sample.yaml`
+reported:
+
+- Per-user WinINET proxy disabled (informational warning)
+- Proxy connectivity and exit region skipped by flags
+- 7 fixture rules loaded; `generativelanguage.googleapis.com` matched
+  rule #7 `MATCH -> DIRECT`; `daily-cloudcode-pa.googleapis.com` matched
+  rule #3 `DOMAIN-KEYWORD,cloudcode-pa -> AI-ONLY`;
+  `cloudaicompanion.googleapis.com` matched rule #7; 2 `GEOIP` rules skipped
+- Exit code 0; no external request was made
 
 The 2-second `netmon.ps1` run in the suite produced a log file and a summary,
-which is the same code path used for a longer capture.
+which is the same code path used for a longer capture. The suite also verified
+that an existing log file is refused without `-Force` (exit code 2) and
+overwritten with `-Force`.
+
+### Optional PSScriptAnalyzer check
+
+The workflow's informational lint step was run locally with PowerShell 7.4.7
+against a temporary copy of PSScriptAnalyzer. It reported **0 errors** and 223
+warnings. 208 are `PSAvoidUsingWriteHost`, which is expected because the tool
+scripts intentionally print colored console output. The 15 annotated warnings
+were reviewed and are informational:
+
+- 5 deliberate empty `catch` blocks around best-effort cleanup/probing;
+- 5 naming warnings (`PSUseSingularNouns`) on internal helper names;
+- 2 `PSUseShouldProcessForStateChangingFunctions` warnings on constructors
+  that only build error records or temporary test directories;
+- 2 `PSAvoidAssignmentToAutomaticVariable` warnings for the local variable
+  `$allNodes` in `tools\exit-probe.ps1` (not a real automatic variable in
+  this context; no behavior change);
+- 1 unused local variable (`$timestamp`) in `tools\lib\Netmon.ps1`.
+
+The CI step is non-blocking (`continue-on-error`) and runs only when the
+runner provides PSScriptAnalyzer.
 
 ---
 
 ## What was not verified
 
-Be aware of these gaps before relying on a check:
-
-The gaps below were not verified. (PowerShell 7 and 5.1 CI **was** verified on
-commit `995d8da`: runs `50254463389` and `50254468887` passed both jobs. The
-first workflow revision was invalid, and the next run exposed a real .NET 8
-timeout-classification difference, fixed above. A later documentation-only
-commit may be newer than that recorded run; check the badge.)
-
 1. **No real Google AI request with a real key.** No API key was available.
-   `check-api-region.ps1` was tested against the local HTTP server for the
-   accepted, location-rejected and credential paths, and for the guarantee
-   that the key is never printed. Its classification logic is covered; a live
+   `check-api-region.ps1` and `arf.ps1 region` were tested against the local
+   HTTP server for accepted, location-rejected, credential, request,
+   precondition, quota and network-failure paths, and for the guarantee that
+   the key is never printed. Its classification logic is covered; a live
    Google response is not.
 2. **No real Clash / mihomo controller.** The environment has no proxy client
-   running. Controller URL resolution, connection-row parsing and the clean
-   failure path were tested; live group switching by `exit-probe.ps1` was not.
-   The restore-on-exit logic is a `finally` block and was reviewed, not
-   exercised against a real controller.
-3. **No real application under observation.** `netmon.ps1` was tested for
-   sampling, logging and aggregation, not against Antigravity or a language
-   server. Process-level attribution of a real app is the user's step.
+   running. Controller URL resolution, `/proxies` wrapper unwrapping,
+   connection-row parsing, JSON output and the clean failure path were tested
+   against the loopback server. Live group switching by `proxy probe` /
+   `exit-probe.ps1` was not exercised against a real controller. Restore
+   failure (empty original selection or controller error) is covered with the
+   loopback server.
+3. **No real application under observation.** `netmon.ps1` / `arf.ps1 monitor`
+   was tested for sampling, logging, overwrite protection and aggregation, not
+   against Antigravity or a language server. Process-level attribution of a
+   real app is the user's step.
 4. **UDP/QUIC is out of scope.** Windows does not expose remote UDP peers, so
-   no test can prove QUIC behaviour. This is documented in
-   [`windows.md`](windows.md).
+   no test can prove QUIC behaviour. `monitor` samples established TCP
+   connections only. This is documented in [`windows.md`](windows.md).
 5. **No elevated run.** Process-name resolution for protected processes was not
    tested from an administrator shell.
 6. **Only this Windows build.** Windows 10, Windows Server, ARM64 and older
@@ -155,6 +200,12 @@ commit may be newer than that recorded run; check the badge.)
 7. **No proxy authentication.** HTTP proxies requiring `407` credentials are
    not supported by the HTTP client wrapper; only unauthenticated loopback
    proxies were tested.
+8. **`launch` with a real GUI application.** Exit-code passthrough, failed
+   launch handling and process-scope environment propagation were tested with
+   `cmd.exe`; a real Electron/Go desktop app was not launched.
+9. **PSScriptAnalyzer is informational.** The lint step is non-blocking and
+   local results above are from a temporary module download, not a required
+   gate.
 
 ---
 

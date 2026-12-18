@@ -18,7 +18,9 @@ Rule: DOMAIN-SUFFIX,cloudcode-pa.googleapis.com,GROUP_A
 | `daily-cloudcode-pa.googleapis.com` | **No** |
 
 `daily-` is part of the same-level name, not a subdomain. Use
-`DOMAIN-KEYWORD,cloudcode-pa` to cover every variant.
+`DOMAIN-KEYWORD,cloudcode-pa` to cover every variant. Check with
+`.\arf.ps1 rules <domain> --config <file>` (offline) or
+`.\arf.ps1 rules <domain>` (live from the controller).
 
 **Rule of thumb:** for domain families shaped like
 `<prefix>-<service>.googleapis.com`, prefer `DOMAIN-KEYWORD`.
@@ -45,11 +47,12 @@ no error, and the rule still does not work.
 Select-String -Path "<runtime-config.yaml>" -Pattern "your-domain-keyword"
 
 # Then check which group the actual connection used.
-.\tools\proxy-chains.ps1 <domain-keyword>
+.\arf.ps1 proxy <domain-keyword>
 ```
 
 If the rule is absent from the runtime configuration, it did not take effect.
-Do not keep guessing further down the stack.
+Do not keep guessing further down the stack. `.\arf.ps1 proxy list` shows the
+groups the running controller knows about.
 
 On Windows the runtime path differs by client and version. Find it from the
 client's UI or logs rather than assuming a fixed `%APPDATA%` path.
@@ -71,13 +74,24 @@ rule written later is dead code. Custom rules must be inserted **at the top**.
 Use the tool to see the effect:
 
 ```powershell
-.\tools\rule-match.ps1 daily-cloudcode-pa.googleapis.com -ConfigPath "<config.yaml>"
-.\tools\rule-match.ps1 daily-cloudcode-pa.googleapis.com   # live rule list
+.\arf.ps1 rules daily-cloudcode-pa.googleapis.com --config "<config.yaml>"
+.\arf.ps1 rules daily-cloudcode-pa.googleapis.com   # live rule list
 ```
 
 The output reports the first matching rule and the rule types it had to skip
 because they need live routing data (GEOIP, GEOSITE, RULE-SET, IP-CIDR,
-PROCESS-NAME, and so on).
+PROCESS-NAME, and so on). Add `--json` for one machine-readable object.
+
+The offline parser accepts only block-style `- ` entries in the top-level
+`rules:` list (or every `- ` line if no `rules:` key is present). Double-quoted
+fields may contain commas, and a `#` after whitespace starts a trailing
+comment outside quotes. **Inline YAML objects, anchors, and aliases are not
+supported**, and rules with an empty policy are skipped. A malformed regular
+expression in a regex rule is treated as a non-match (`$false`). Offline mode
+exits `2` when no supported rule matched (the final `MATCH`/final policy may
+still apply), `1` when the source cannot be read, and `0` when a supported
+rule matched. For the loaded configuration, use the default live mode or
+`.\arf.ps1 proxy` after real traffic.
 
 ---
 
@@ -139,8 +153,10 @@ DOMAIN,aistudio.google.com,AI-ONLY
 DOMAIN,aiplatform.googleapis.com,AI-ONLY
 ```
 
-If you need to switch nodes manually for `tools\exit-probe.ps1`, use a
-`select` group instead of `url-test`.
+If you need to switch nodes manually for `.\arf.ps1 proxy probe` (or
+`tools\exit-probe.ps1`), use a `select` group instead of `url-test`. The probe
+switches one node at a time, records exit IP/country/ASN, and restores the
+original selection; a failed restore is reported and exits `1`.
 
 ---
 

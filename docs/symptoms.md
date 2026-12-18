@@ -60,24 +60,33 @@ There is no useful keyless probe for the region decision. Use a real key and a
 minimal request:
 
 ```powershell
+# Same request through the unified CLI
 $env:GEMINI_API_KEY = "your-own-key"
+.\arf.ps1 region
+
+# Or run the tool script directly
 .\tools\check-api-region.ps1
 ```
 
-The script sends `GET https://generativelanguage.googleapis.com/v1beta/models`
-with the key in the `x-goog-api-key` header and classifies the response:
+The request is `GET https://generativelanguage.googleapis.com/v1beta/models`
+with the key in the `x-goog-api-key` header. The response is classified as
+follows:
 
 | Result | Direction |
 |---|---|
-| `HTTP 200` | This request was not location-rejected. Account or project restrictions can still apply elsewhere |
-| `User location is not supported` | The path works, the region is rejected; fix the exit |
-| `API_KEY_INVALID` / `401` | Credential or authentication problem; the region is still unknown |
-| Timeout / connection reset | The request did not reach the proxy path; start at the process layer |
+| `HTTP 200` (exit `0`) | This request was not location-rejected. Account or project restrictions can still apply elsewhere |
+| `User location is not supported` (exit `1`) | The path works, the region is rejected; fix the exit |
+| `API_KEY_INVALID` / `401` (exit `2`) | Credential or authentication problem; the region is still unknown |
+| Timeout / connection reset (exit `4`) | The request did not reach the proxy path; start at the process layer |
+
+Quota (`429`), `INVALID_ARGUMENT`, a non-location `FAILED_PRECONDITION`, and
+other unrecognized HTTP results exit `3` and are not region verdicts.
 
 For a connectivity-only check that needs no key, run:
 
 ```powershell
-.\tools\doctor.ps1
+.\arf.ps1 doctor --skip-rules
+# or: .\tools\doctor.ps1
 ```
 
 It requests `https://www.gstatic.com/generate_204` through the proxy. A `204`
