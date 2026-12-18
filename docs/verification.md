@@ -18,7 +18,11 @@ commands shown.
 | Offline doctor | `.\tools\doctor.ps1 -SkipNetwork -SkipWinHttp -ConfigPath .\tests\fixtures\rules-sample.yaml` | Completed, exit code 0 |
 | Static validation | `[System.Management.Automation.Language.Parser]` and UTF-8 BOM byte check over every script | 18 `.ps1`/`.psm1` files, 0 parse errors, 18 with BOM |
 | PSScriptAnalyzer (informational) | Local run of the workflow step against a temporary module copy | 0 errors, 223 warnings (208 `PSAvoidUsingWriteHost`, 15 annotated) |
-| GitHub Actions | CI runs on `main` | _Pending push; recorded below after the workflow runs._ |
+| GitHub Actions | Run [50293462494](https://github.com/itzsepanta/antigravity-region-fix/actions/runs/50293462494) on commit `fae3fcb` | **Both jobs success**: Windows PowerShell 5.1 and PowerShell 7; static validation, test suite, optional PSScriptAnalyzer step, and environment check |
+
+The run above covers the code, tests, workflow and documentation through commit
+`fae3fcb`. Documentation-only commits after that run trigger the same workflow;
+use the latest run for the current head.
 
 Date: 2026-12-18.
 
