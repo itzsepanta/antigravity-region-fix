@@ -446,6 +446,17 @@ try {
         }
     }
 
+    Test-Case 'Every .ps1 and .psm1 file is UTF-8 with BOM' {
+        $files = @(Get-ChildItem -Path $root -Recurse -File -Include '*.ps1', '*.psm1')
+        Assert-True ($files.Count -ge 15) ("Expected at least 15 script files, found {0}." -f $files.Count)
+        foreach ($file in $files) {
+            $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+            if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+                throw ("{0} is missing the UTF-8 BOM (EF BB BF)." -f $file.Name)
+            }
+        }
+    }
+
     Test-Case 'Module exports the documented functions' {
         $expected = @(
             'ConvertTo-ProxyEndpoint', 'ConvertFrom-HostPort', 'Test-IsLocalAddress',
@@ -1335,7 +1346,7 @@ try {
 
             Test-Case 'arf.ps1 proxy passes JSON through and accepts --option=value syntax' {
                 $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
-                    'proxy', 'chains', '--keyword=cloudcode', "--clash-api=$serverBase", '--timeout=5', '--json')
+                    'proxy', 'chains', '--keyword=cloudcode', '--clash-api', $serverBase, '--timeout=5', '--json')
                 Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
                 $trimmed = $result.Output.Trim()
                 Assert-True ($trimmed.StartsWith('{') -and $trimmed.EndsWith('}')) 'CLI output is not a single JSON object.'
@@ -1354,7 +1365,7 @@ try {
 
             Test-Case 'arf.ps1 region propagates the location-rejected exit code and hides the key' {
                 $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
-                    'region', '--no-proxy', "--base-url=$serverBase", '--path', '/location', '--timeout', '5') `
+                    'region', '--no-proxy', '--base-url', $serverBase, '--path=/location', '--timeout', '5') `
                     -Environment @{ GEMINI_API_KEY = 'cli-secret-key-do-not-print'; GOOGLE_API_KEY = $null }
                 Assert-Equal 1 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
                 Assert-Match $result.Output 'rejected this exit region'
@@ -1436,7 +1447,7 @@ try {
 
         Test-Case 'arf.ps1 rules --json emits one JSON object with no banners' {
             $result = Invoke-ChildScript -ScriptPath $arfScript -ScriptArguments @(
-                'rules', 'daily-cloudcode-pa.googleapis.com', "--config=$fixturePath", '--json')
+                'rules', 'daily-cloudcode-pa.googleapis.com', '--config', $fixturePath, '--json')
             Assert-Equal 0 $result.ExitCode ("arf exited with {0}.`n{1}" -f $result.ExitCode, $result.Output)
             $trimmed = $result.Output.Trim()
             Assert-True ($trimmed.StartsWith('{') -and $trimmed.EndsWith('}')) 'CLI output is not a single JSON object.'
