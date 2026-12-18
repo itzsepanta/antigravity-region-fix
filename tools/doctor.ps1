@@ -34,11 +34,21 @@
 .PARAMETER SkipWinHttp
     Do not run "netsh winhttp show proxy".
 
+.PARAMETER SkipRules
+    Skip the rule-match section (checks 1-4 only).
+
 .EXAMPLE
     .\tools\doctor.ps1
 
 .EXAMPLE
     .\tools\doctor.ps1 -ProxyUrl 127.0.0.1:7890 -ConfigPath "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev\profiles\config.yaml"
+
+.NOTES
+    Exit codes: 0 = checks completed without a proxy failure (warnings are
+    informational), 1 = proxy connectivity check failed, 2 = invalid proxy
+    endpoint or rule configuration could not be loaded. Exit-region lookup
+    and running-rule-source failures are reported as warnings without changing
+    the exit code.
 #>
 
 [CmdletBinding()]
@@ -48,7 +58,8 @@ param(
     [string]$ClashApi,
     [string]$ClashSecret,
     [switch]$SkipNetwork,
-    [switch]$SkipWinHttp
+    [switch]$SkipWinHttp,
+    [switch]$SkipRules
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,10 +122,14 @@ try {
 
 Write-Section '1. Proxy environment variables'
 if ($environment.HasAny) {
-    foreach ($name in @('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY')) {
+    foreach ($name in @('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY')) {
         if ($environment.Values.ContainsKey($name)) {
-            Write-Ok ("{0}={1}" -f $name, $environment.Values[$name])
+            $displayValue = Protect-ProxyValue -Value $environment.Values[$name]
+            Write-Ok ("{0}={1}" -f $name, $displayValue)
         }
+    }
+    if ($environment.Values.ContainsKey('NO_PROXY')) {
+        Write-Ok ("NO_PROXY={0}" -f $environment.Values['NO_PROXY'])
     }
     Write-Info 'These variables only affect processes that inherit this environment.'
 } else {
@@ -129,8 +144,11 @@ try {
     $systemProxy = Get-SystemProxyInfo
     if (-not [string]::IsNullOrWhiteSpace($systemProxy.Error)) {
         Write-Warn ("Could not read WinINET settings: {0}" -f $systemProxy.Error)
+    } elseif ($systemProxy.Enabled -and -not [string]::IsNullOrWhiteSpace($systemProxy.EffectiveProxy)) {
+        Write-Ok ("System proxy is enabled: {0}" -f (Protect-ProxyValue -Value $systemProxy.EffectiveProxy))
     } elseif ($systemProxy.Enabled) {
-        Write-Ok ("System proxy is enabled: {0}" -f $systemProxy.EffectiveProxy)
+        Write-Warn 'System proxy is enabled, but no HTTP/HTTPS proxy entry was found (for example a SOCKS-only setup).'
+        Write-Info 'These tools require an HTTP proxy endpoint such as 127.0.0.1:7897.'
     } else {
         Write-Warn 'System proxy is disabled or has no server configured.'
     }
@@ -138,7 +156,7 @@ try {
         Write-Info ("Bypass list: {0}" -f $systemProxy.BypassList)
     }
     if (-not [string]::IsNullOrWhiteSpace($systemProxy.AutoConfigUrl)) {
-        Write-Info ("PAC URL: {0}" -f $systemProxy.AutoConfigUrl)
+        Write-Info ("PAC URL: {0}" -f (Protect-ProxyValue -Value $systemProxy.AutoConfigUrl))
     }
 } catch {
     Write-Warn ("Could not read the system proxy: {0}" -f $_.Exception.Message)
@@ -202,7 +220,9 @@ if ($SkipNetwork) {
 Write-Section '5. Rule matches for key Google AI domains'
 $rules = $null
 $ruleSource = ''
-if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
+if ($SkipRules) {
+    Write-Info 'Skipped because -SkipRules was specified.'
+} elseif (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
     try {
         $rules = Get-RuleListFromFile -Path $ConfigPath
         $ruleSource = $ConfigPath

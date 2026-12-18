@@ -37,6 +37,11 @@
 
 .EXAMPLE
     .\tools\exit-probe.ps1 "AI-ONLY" "US node 01" "US node 02"
+
+.NOTES
+    Exit codes: 0 = every probe and the restore succeeded, 1 = the controller
+    could not be reached or the original selection could not be restored,
+    2 = invalid input or the group is not a probeable Selector group.
 #>
 
 [CmdletBinding()]
@@ -128,7 +133,12 @@ try {
     $detail = Invoke-ClashApi -Path ('/proxies/' + $encodedGroup) `
         -BaseUrl $ClashApi -Secret $ClashSecret
 } catch {
-    Write-Host ('[fail] ' + $_.Exception.Message) -ForegroundColor Red
+    $detailError = $_.Exception.Message
+    if ($detailError -match 'HTTP 404') {
+        Write-Host ("[fail] Group '{0}' was not found by the proxy controller." -f $Group) -ForegroundColor Red
+        exit 2
+    }
+    Write-Host ('[fail] ' + $detailError) -ForegroundColor Red
     exit 1
 }
 
@@ -167,6 +177,7 @@ Write-Host ("{0,-24} {1,-18} {2,-5} {3}" -f 'NODE', 'EXIT_IP', 'CC', 'ASN / ORG'
 
 $results = New-Object System.Collections.ArrayList
 $restoreNeeded = $false
+$script:probeError = $false
 
 try {
     foreach ($node in $targetNodes) {
@@ -175,9 +186,9 @@ try {
         }
 
         $body = @{ name = $node } | ConvertTo-Json -Compress
+        $restoreNeeded = $true
         [void](Invoke-ClashApi -Method PUT -Path ('/proxies/' + $encodedGroup) `
             -BaseUrl $ClashApi -Secret $ClashSecret -Body $body)
-        $restoreNeeded = $true
 
         if ($SettleMilliseconds -gt 0) { Start-Sleep -Milliseconds $SettleMilliseconds }
 
@@ -202,17 +213,23 @@ try {
     Write-Host ('[fail] Probing stopped: ' + $_.Exception.Message) -ForegroundColor Red
     $script:probeError = $true
 } finally {
-    if ($restoreNeeded -and -not [string]::IsNullOrWhiteSpace($originalNode)) {
-        try {
-            $restoreBody = @{ name = $originalNode } | ConvertTo-Json -Compress
-            [void](Invoke-ClashApi -Method PUT -Path ('/proxies/' + $encodedGroup) `
-                -BaseUrl $ClashApi -Secret $ClashSecret -Body $restoreBody)
-            Write-Host ''
-            Write-Host ("Restored original selection: {0}" -f $originalNode)
-        } catch {
-            Write-Host ''
-            Write-Host ("[warn] Could not restore the original selection '{0}': {1}" -f $originalNode, $_.Exception.Message) -ForegroundColor Yellow
-            Write-Host '       Set it manually in the proxy client.'
+    if ($restoreNeeded) {
+        Write-Host ''
+        if ([string]::IsNullOrWhiteSpace($originalNode)) {
+            Write-Host '[warn] The original selection was empty and could not be restored.' -ForegroundColor Yellow
+            Write-Host '       Set the group selection manually in the proxy client.'
+            $script:probeError = $true
+        } else {
+            try {
+                $restoreBody = @{ name = $originalNode } | ConvertTo-Json -Compress
+                [void](Invoke-ClashApi -Method PUT -Path ('/proxies/' + $encodedGroup) `
+                    -BaseUrl $ClashApi -Secret $ClashSecret -Body $restoreBody)
+                Write-Host ("Restored original selection: {0}" -f $originalNode)
+            } catch {
+                Write-Host ("[warn] Could not restore the original selection '{0}': {1}" -f $originalNode, $_.Exception.Message) -ForegroundColor Yellow
+                Write-Host '       Set it manually in the proxy client.'
+                $script:probeError = $true
+            }
         }
     }
 }

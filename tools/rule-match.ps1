@@ -23,6 +23,10 @@
 .PARAMETER ClashSecret
     Controller secret. Defaults to CLASH_SECRET.
 
+.PARAMETER Json
+    Emit one JSON object instead of the text report, for scripts and
+    automation. Exit codes are unchanged.
+
 .EXAMPLE
     .\tools\rule-match.ps1 daily-cloudcode-pa.googleapis.com -ConfigPath .\config.yaml
 
@@ -30,8 +34,9 @@
     .\tools\rule-match.ps1 https://generativelanguage.googleapis.com/v1beta/models
 
 .NOTES
-    Exit codes: 0 = a supported rule matched, 2 = no supported rule matched,
-    1 = the rule source could not be read.
+    Exit codes: 0 = a supported rule matched, 2 = invalid/empty domain or no
+    supported offline-evaluable rule matched, 1 = the rule source could not
+    be read.
 #>
 
 [CmdletBinding(DefaultParameterSetName = 'Api')]
@@ -50,20 +55,25 @@ param(
     [string]$ClashSecret,
 
     [ValidateRange(1, 60)]
-    [int]$TimeoutSeconds = 6
+    [int]$TimeoutSeconds = 6,
+
+    [switch]$Json
 )
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AntigravityRegionFix.psm1') -Force
 
-$domainName = $Domain.Trim()
-if ($domainName -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
-    try { $domainName = ([uri]$domainName).Host } catch { }
-} elseif ($domainName.Contains('/')) {
-    $domainName = $domainName.Split('/')[0]
-}
+$domainName = ConvertTo-RuleDomain -Value $Domain
 if ([string]::IsNullOrWhiteSpace($domainName)) {
-    Write-Host '[fail] The domain is empty after normalization.' -ForegroundColor Red
+    $message = 'Invalid or empty domain. Pass a hostname such as generativelanguage.googleapis.com or a full URL.'
+    if ($Json) {
+        Write-Output ([pscustomobject]@{
+                Ok = $false; Domain = ''; Source = ''; RuleCount = 0; Matched = $false
+                Rule = $null; SkippedTypes = [pscustomobject]@{}; Message = $message
+            } | ConvertTo-Json -Depth 5)
+        exit 2
+    }
+    Write-Host ('[fail] ' + $message) -ForegroundColor Red
     exit 2
 }
 
@@ -77,11 +87,59 @@ try {
         $source = Resolve-ClashApiBase -ClashApi $ClashApi
     }
 } catch {
-    Write-Host ('[fail] ' + $_.Exception.Message) -ForegroundColor Red
+    $message = $_.Exception.Message
+    if ($Json) {
+        Write-Output ([pscustomobject]@{
+                Ok = $false; Domain = $domainName; Source = ''; RuleCount = 0; Matched = $false
+                Rule = $null; SkippedTypes = [pscustomobject]@{}; Message = $message
+            } | ConvertTo-Json -Depth 5)
+        exit 1
+    }
+    Write-Host ('[fail] ' + $message) -ForegroundColor Red
     exit 1
 }
 
 $ruleCount = @($rules).Count
+
+if ($Json) {
+    if ($ruleCount -eq 0) {
+        Write-Output ([pscustomobject]@{
+                Ok = $true; Domain = $domainName; Source = $source; RuleCount = 0; Matched = $false
+                Rule = $null; SkippedTypes = [pscustomobject]@{}
+                Message = 'No rules were found in the source.'
+            } | ConvertTo-Json -Depth 5)
+        exit 2
+    }
+    $match = Find-RuleMatch -Rules $rules -Domain $domainName
+    $skipped = [ordered]@{}
+    foreach ($key in @($match.SkippedTypes.Keys | Sort-Object)) {
+        $skipped[[string]$key] = [int]$match.SkippedTypes[$key]
+    }
+    $ruleObject = $null
+    $message = 'No offline-evaluable rule matched; the final MATCH/final policy applies.'
+    if ($match.Matched) {
+        $ruleObject = [pscustomobject]@{
+            Index   = [int]$match.Index
+            Type    = [string]$match.Type
+            Payload = [string]$match.Payload
+            Policy  = [string]$match.Policy
+        }
+        $message = ''
+    }
+    Write-Output ([pscustomobject]@{
+            Ok           = $true
+            Domain       = $domainName
+            Source       = $source
+            RuleCount    = $ruleCount
+            Matched      = [bool]$match.Matched
+            Rule         = $ruleObject
+            SkippedTypes = [pscustomobject]$skipped
+            Message      = $message
+        } | ConvertTo-Json -Depth 5)
+    if ($match.Matched) { exit 0 }
+    exit 2
+}
+
 Write-Host ("Rules loaded: {0}" -f $ruleCount)
 Write-Host ("Source:       {0}" -f $source)
 Write-Host ("Domain:       {0}" -f $domainName)

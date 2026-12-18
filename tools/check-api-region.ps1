@@ -40,8 +40,9 @@
     .\tools\check-api-region.ps1
 
 .NOTES
-    Exit codes: 0 = accepted, 1 = region rejected, 2 = auth/credential/permission,
-    3 = quota or other HTTP result, 4 = network failure.
+    Exit codes: 0 = accepted, 1 = region rejected, 2 = invalid input or
+    auth/credential/permission problem, 3 = quota, invalid request or other
+    unknown HTTP result, 4 = network failure.
 #>
 
 [CmdletBinding()]
@@ -89,8 +90,45 @@ if (-not $NoProxy) {
     }
 }
 
+try {
+    $baseUri = [uri]([string]$BaseUrl).Trim()
+} catch {
+    Write-Host '[fail] Invalid -BaseUrl. Expected an absolute http:// or https:// URL.' -ForegroundColor Red
+    exit 2
+}
+if (-not $baseUri.IsAbsoluteUri -or
+    ($baseUri.Scheme -ne 'http' -and $baseUri.Scheme -ne 'https') -or
+    [string]::IsNullOrWhiteSpace($baseUri.Host)) {
+    Write-Host '[fail] Invalid -BaseUrl. Expected an absolute http:// or https:// URL.' -ForegroundColor Red
+    exit 2
+}
+if (-not [string]::IsNullOrEmpty($baseUri.UserInfo)) {
+    Write-Host '[fail] -BaseUrl must not contain credentials. Use -ApiKey or GEMINI_API_KEY.' -ForegroundColor Red
+    exit 2
+}
+if (-not [string]::IsNullOrEmpty($baseUri.Query) -or -not [string]::IsNullOrEmpty($baseUri.Fragment)) {
+    Write-Host '[fail] -BaseUrl must not contain a query string or fragment.' -ForegroundColor Red
+    exit 2
+}
+
+if ([string]::IsNullOrWhiteSpace($Path)) { $Path = '/' }
 if (-not $Path.StartsWith('/')) { $Path = '/' + $Path }
-$uri = $BaseUrl.TrimEnd('/') + $Path
+if ($Path -match '[\s\x00-\x1F]') {
+    Write-Host '[fail] Invalid -Path. The request path must not contain whitespace or control characters.' -ForegroundColor Red
+    exit 2
+}
+try {
+    $uri = ([string]([uri](([string]$BaseUrl).Trim().TrimEnd('/') + $Path)))
+    $targetUri = [uri]$uri
+} catch {
+    Write-Host '[fail] Invalid -BaseUrl or -Path combination.' -ForegroundColor Red
+    exit 2
+}
+if (-not [string]::IsNullOrEmpty($targetUri.UserInfo)) {
+    Write-Host '[fail] -BaseUrl must not contain credentials.' -ForegroundColor Red
+    exit 2
+}
+$uri = $targetUri.AbsoluteUri
 
 $arguments = @{
     Uri            = $uri
@@ -128,6 +166,7 @@ if (-not [string]::IsNullOrWhiteSpace($classification.GoogleStatus)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($classification.Message)) {
     $message = $classification.Message
+    if (-not [string]::IsNullOrEmpty($ApiKey)) { $message = $message.Replace($ApiKey, '***') }
     if ($message.Length -gt 300) { $message = $message.Substring(0, 300) + '...' }
     Write-Host ("Message: {0}" -f $message)
 }
@@ -171,6 +210,16 @@ switch ($classification.Kind) {
     }
     'quota' {
         Write-Host '[quota] Quota or rate limit reached (429). The region was not evaluated.' -ForegroundColor Yellow
+        exit 3
+    }
+    'request' {
+        Write-Host '[request] Google rejected the request as invalid. The region was not evaluated.' -ForegroundColor Yellow
+        Write-Host '          Check the request path, parameters and API version.'
+        exit 3
+    }
+    'precondition' {
+        Write-Host '[other] Google returned FAILED_PRECONDITION without a location message.' -ForegroundColor Yellow
+        Write-Host '        The region was not confirmed; inspect the status and message above.'
         exit 3
     }
     default {

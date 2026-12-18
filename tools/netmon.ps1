@@ -32,7 +32,11 @@
 
 .PARAMETER OutputFile
     Raw log path. Defaults to a timestamped file in the user's temp folder.
-    The parent directory is created when needed.
+    The parent directory is created when needed. An existing file is not
+    overwritten unless -Force is specified.
+
+.PARAMETER Force
+    Overwrite an existing log file at -OutputFile.
 
 .EXAMPLE
     .\tools\netmon.ps1 120 "Antigravity|language_server"
@@ -53,7 +57,9 @@ param(
 
     [string]$ProxyUrl,
 
-    [string]$OutputFile
+    [string]$OutputFile,
+
+    [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
@@ -95,6 +101,12 @@ try {
 
 if (Test-Path -LiteralPath $resolvedOutput -PathType Container) {
     Write-Host ('[fail] Output path is a directory: ' + $resolvedOutput) -ForegroundColor Red
+    exit 2
+}
+
+if ((Test-Path -LiteralPath $resolvedOutput -PathType Leaf) -and -not $Force) {
+    Write-Host ('[fail] Output file already exists: ' + $resolvedOutput) -ForegroundColor Red
+    Write-Host '       Pass -Force to overwrite it or choose a different -OutputFile.'
     exit 2
 }
 
@@ -190,6 +202,9 @@ Write-Host ("Raw log: {0}" -f $resolvedOutput)
 if ($failedTicks -gt 0 -and $successfulTicks -eq 0) {
     Write-Host '[fail] Every connection sample failed. Try running PowerShell as administrator.' -ForegroundColor Red
     exit 1
+}
+if ($failedTicks -gt 0) {
+    Write-Host ("[warn] {0} of {1} sampling tick(s) failed; results may be incomplete." -f $failedTicks, ($failedTicks + $successfulTicks)) -ForegroundColor Yellow
 }
 
 Write-Host ''

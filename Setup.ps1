@@ -47,6 +47,7 @@ Write-Host ("Folder: {0}" -f $root)
 Write-Host ''
 
 $script:RequiredFailures = 0
+$script:OptionalFailures = 0
 $script:Warnings = 0
 
 function Write-Check {
@@ -66,7 +67,11 @@ function Write-Check {
         }
         'fail' {
             Write-Host ("  [fail] {0}" -f $Message) -ForegroundColor Red
-            if ($Section -eq 'Required') { $script:RequiredFailures++ }
+            if ($Section -eq 'Required') {
+                $script:RequiredFailures++
+            } else {
+                $script:OptionalFailures++
+            }
         }
         'info' { Write-Host ("  [info] {0}" -f $Message) }
     }
@@ -236,7 +241,12 @@ if ($environment.HasAny) {
 if ([string]::IsNullOrWhiteSpace($env:CLASH_API)) {
     Write-Check -Section Optional -Status info -Message 'CLASH_API is not set; the default http://127.0.0.1:9090 is used.'
 } else {
-    Write-Check -Section Optional -Status ok -Message ("CLASH_API is set to {0}" -f $env:CLASH_API)
+    try {
+        $controllerBase = Resolve-ClashApiBase -ClashApi $env:CLASH_API
+        Write-Check -Section Optional -Status ok -Message ("CLASH_API is set to {0}" -f $controllerBase)
+    } catch {
+        Write-Check -Section Optional -Status warn -Message ('CLASH_API is set but not usable: ' + $_.Exception.Message)
+    }
 }
 
 if ([string]::IsNullOrWhiteSpace($env:CLASH_SECRET)) {
@@ -261,6 +271,11 @@ Write-Host ''
 if ($script:RequiredFailures -gt 0) {
     Write-Host ("[fail] {0} required check(s) failed." -f $script:RequiredFailures) -ForegroundColor Red
     exit 1
+}
+
+if ($script:OptionalFailures -gt 0) {
+    Write-Host '[fail] The proxy endpoint could not be parsed. Fix -ProxyUrl or the proxy environment variable.' -ForegroundColor Red
+    exit 2
 }
 
 if ($script:Warnings -gt 0) {

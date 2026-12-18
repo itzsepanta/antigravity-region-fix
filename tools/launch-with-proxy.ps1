@@ -124,10 +124,14 @@ foreach ($name in @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY')) {
     $originalProxyValues[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 
-$noProxyValue = 'localhost,127.0.0.1,::1'
-if (-not [string]::IsNullOrWhiteSpace($originalProxyValues['NO_PROXY'])) {
-    $noProxyValue = $originalProxyValues['NO_PROXY'].TrimEnd(',') + ',' + $noProxyValue
+$noProxyEntries = New-Object System.Collections.ArrayList
+$candidateNoProxy = @($originalProxyValues['NO_PROXY'], 'localhost,127.0.0.1,::1') -join ','
+foreach ($entry in ($candidateNoProxy -split ',')) {
+    $trimmedEntry = $entry.Trim()
+    if ($trimmedEntry.Length -eq 0) { continue }
+    if ($noProxyEntries -notcontains $trimmedEntry) { [void]$noProxyEntries.Add($trimmedEntry) }
 }
+$noProxyValue = $noProxyEntries -join ','
 
 $process = $null
 $launchError = ''
