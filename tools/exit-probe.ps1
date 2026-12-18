@@ -85,6 +85,15 @@ if ($ListGroups) {
         exit 1
     }
 
+    # The Clash / mihomo API wraps the map in a top-level "proxies" object.
+    if ($null -ne $proxies.PSObject.Properties['proxies']) {
+        $proxies = $proxies.proxies
+    }
+    if ($null -eq $proxies) {
+        Write-Host '[fail] The proxy controller returned no proxy data.' -ForegroundColor Red
+        exit 1
+    }
+
     Write-Host ("Controller: {0}" -f (Resolve-ClashApiBase -ClashApi $ClashApi))
     Write-Host ''
     Write-Host ("{0,-32} {1,-12} {2,-32} {3}" -f 'GROUP', 'TYPE', 'SELECTED', 'NODES')
