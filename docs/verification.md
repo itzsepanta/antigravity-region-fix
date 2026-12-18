@@ -16,6 +16,7 @@ commands shown.
 | Environment check | `.\Setup.ps1 -SkipNetwork` | Passed, exit code 0 |
 | Offline doctor | `.\tools\doctor.ps1 -SkipNetwork -SkipWinHttp -ConfigPath .\tests\fixtures\rules-sample.yaml` | Completed, exit code 0 |
 | Parser check | part of the suite (`[System.Management.Automation.Language.Parser]`) | 15 scripts, 0 errors |
+| GitHub Actions, PowerShell 7 + 5.1 | runs `50254463389` (push) and `50254468887` (pull_request) on commit `995d8da` | **Both jobs success** (`Run test suite` and `Run environment check`) |
 
 Date: 2026-12-18.
 
@@ -124,34 +125,34 @@ which is the same code path used for a longer capture.
 
 Be aware of these gaps before relying on a check:
 
-1. **GitHub-hosted CI has not yet been observed green.** The suite passes
-   locally under Windows PowerShell 5.1, PowerShell 7.7.1 and PowerShell 7.4.7.
-   `.github/workflows/windows-ci.yml` runs the same suite under `powershell` and
-   `pwsh` on `windows-latest`; the badge in `README.md` shows the current
-   status. The first CI run failed on a real .NET 8 timeout-classification
-   difference (fixed above); the follow-up run is the authoritative check.
-2. **No real Google AI request with a real key.** No API key was available.
+The gaps below were not verified. (PowerShell 7 and 5.1 CI **was** verified on
+commit `995d8da`: runs `50254463389` and `50254468887` passed both jobs. The
+first workflow revision was invalid, and the next run exposed a real .NET 8
+timeout-classification difference, fixed above. A later documentation-only
+commit may be newer than that recorded run; check the badge.)
+
+1. **No real Google AI request with a real key.** No API key was available.
    `check-api-region.ps1` was tested against the local HTTP server for the
    accepted, location-rejected and credential paths, and for the guarantee
    that the key is never printed. Its classification logic is covered; a live
    Google response is not.
-3. **No real Clash / mihomo controller.** The environment has no proxy client
+2. **No real Clash / mihomo controller.** The environment has no proxy client
    running. Controller URL resolution, connection-row parsing and the clean
    failure path were tested; live group switching by `exit-probe.ps1` was not.
    The restore-on-exit logic is a `finally` block and was reviewed, not
    exercised against a real controller.
-4. **No real application under observation.** `netmon.ps1` was tested for
+3. **No real application under observation.** `netmon.ps1` was tested for
    sampling, logging and aggregation, not against Antigravity or a language
    server. Process-level attribution of a real app is the user's step.
-5. **UDP/QUIC is out of scope.** Windows does not expose remote UDP peers, so
+4. **UDP/QUIC is out of scope.** Windows does not expose remote UDP peers, so
    no test can prove QUIC behaviour. This is documented in
    [`windows.md`](windows.md).
-6. **No elevated run.** Process-name resolution for protected processes was not
+5. **No elevated run.** Process-name resolution for protected processes was not
    tested from an administrator shell.
-7. **Only this Windows build.** Windows 10, Windows Server, ARM64 and older
+6. **Only this Windows build.** Windows 10, Windows Server, ARM64 and older
    PowerShell 5.1 builds were not available. The code avoids version-specific
    APIs, but that is an argument, not a measurement.
-8. **No proxy authentication.** HTTP proxies requiring `407` credentials are
+7. **No proxy authentication.** HTTP proxies requiring `407` credentials are
    not supported by the HTTP client wrapper; only unauthenticated loopback
    proxies were tested.
 

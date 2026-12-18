@@ -41,6 +41,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Bash and Python tools are not shipped; their behaviour is reimplemented in
   PowerShell.
 
+### Fixed
+
+- `Invoke-HttpRequest` now walks the full exception chain, so `HttpClient`
+  timeouts are reported as timeouts on PowerShell 7 (.NET 8) as well as on
+  Windows PowerShell 5.1.
+
 ### Known limitations
 
 - Only HTTP(S) proxies are supported by the network tools. SOCKS-only
