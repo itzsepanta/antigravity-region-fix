@@ -1,0 +1,19 @@
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+*.log
+*.tmp
+
+__pycache__/
+.venv/
+
+.vs/
+.vscode/
+bin/
+obj/
+*.user
+*.suo
+
+# Local test scratch space
+tests/.tmp/
